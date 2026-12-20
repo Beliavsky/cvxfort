@@ -1,0 +1,21 @@
+name = "cvxfort"
+version = "0.1.0"
+license = "MIT"
+author = "cvxfort contributors"
+maintainer = "cvxfort contributors"
+copyright = "Copyright (c) 2026 cvxfort contributors"
+description = "Convex optimization modeling in modern Fortran: a translation of cvxpy"
+keywords = ["convex", "optimization", "modeling", "conic", "dcp", "clarabel"]
+
+[build]
+auto-executables = true
+auto-tests = true
+auto-examples = true
+
+[library]
+source-dir = "src"
+
+[fortran]
+implicit-typing = false
+implicit-external = false
+source-form = "free"
