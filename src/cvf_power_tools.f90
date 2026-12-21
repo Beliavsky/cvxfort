@@ -93,7 +93,7 @@ if (x == 0.0_dp) then
    return
 end if
 e = exponent(x) - digits(x)
-m = int(scale(fraction(abs(x)), digits(x)), i16)
+m = int(scale(abs(x), digits(x) - exponent(x)), i16)
 if (x < 0.0_dp) m = -m
 if (e >= 0) then
    if (e > 60) call raise_error(cvf_value_error, 'fraction: value too large')

@@ -28,7 +28,7 @@ public :: abs, maximum, minimum, pos, neg_part, max, min, sum_largest, sum_small
 public :: abs_canon_expr, reduce_shape, reduce_dim, promote_reduced, reduce_values
 
 integer, save :: k_abs = 0, k_maximum = 0, k_minimum = 0, k_max = 0, k_min = 0, &
-   k_sum_largest = 0, k_cummax = 0, k_dotsort = 0
+   k_sum_largest = 0, k_cummax = 0, k_dotsort = 0, k_nonneg_wrap = 0
 
 interface abs
    module procedure abs_e
@@ -70,6 +70,8 @@ call register_canon(k_cummax, cone=cummax_canon)
 k_dotsort = reg('dotsort', always, never, dotsort_incr, dotsort_decr, dotsort_sign, &
    dotsort_numeric)
 call register_canon(k_dotsort, cone=dotsort_canon)
+k_nonneg_wrap = reg('nonneg_wrap', always, always, yes, no, nonneg_sign, wrap_numeric)
+call register_canon(k_nonneg_wrap, cone=wrap_canon)
 end subroutine init_atoms
 
 integer function reg(name, cvx, ccv, incr, decr, sgn, num) result(k)
@@ -603,13 +605,34 @@ cons = [-args(1) <= promote_reduced(t, d, nrows(args(1)), ncols(args(1)))]
 out = -t
 end subroutine min_canon
 
-!> cvxpy's ptp(x) = max(x) - min(x) (peak to peak), along dim
+!> cvxpy's ptp(x) = nonneg_wrap(max(x) - min(x)) (peak to peak), along dim
 type(expr) function ptp(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
-e = max_e(x, dim, keepdims) - min_e(x, dim, keepdims)
+type(expr) :: d
+d = max_e(x, dim, keepdims) - min_e(x, dim, keepdims)
+e%id = new_node(k_nonneg_wrap, nrows(d), ncols(d), args=[d%id])
 end function ptp
+
+!> cvxpy's nonneg_wrap: the identity, asserting a nonnegative sign
+function wrap_numeric(id, vals) result(v)
+integer, intent(in) :: id
+type(dense_array), intent(in) :: vals(:)
+real(kind=dp), allocatable :: v(:, :)
+v = vals(1)%a
+if (.false.) v = id
+end function wrap_numeric
+
+subroutine wrap_canon(id, args, out, cons)
+integer, intent(in) :: id
+type(expr), intent(in) :: args(:)
+type(expr), intent(out) :: out
+type(constraint), allocatable, intent(out) :: cons(:)
+out = args(1)
+allocate (cons(0))
+if (.false.) out%id = id
+end subroutine wrap_canon
 
 ! ================================ sum_largest ============================================
 
