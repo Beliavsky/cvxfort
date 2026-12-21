@@ -87,7 +87,8 @@ end subroutine nonneg_sign
 type(expr) function quad_over_lin_ee(x, y) result(e)
 type(expr), intent(in) :: x, y
 call init_atoms()
-if (nsize(y) /= 1) call raise_error(cvf_value_error, 'The second argument to quad_over_lin must be a scalar.')
+if (nsize(y) /= 1) call raise_error(cvf_value_error, &
+   'The second argument to quad_over_lin must be a scalar.')
 e%id = new_node(k_qol, 1, 1, args=[x%id, y%id])
 end function quad_over_lin_ee
 

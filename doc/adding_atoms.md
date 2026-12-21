@@ -1,0 +1,100 @@
+# Adding an atom to cvxfort
+
+An atom is a node kind of the expression pool (`cvf_expression`). Affine atoms are core kinds
+(`k_add` ... `k_linmap`) whose rules live in `cvf_expression` and whose coefficients are built in
+`cvf_linop`. Nonlinear atoms (norms, `exp`, `log`, `quad_form`, ...) are *registered* at run time
+and need no change to the core modules. `src/cvf_atoms_quad.f90` (quad_over_lin, sum_squares,
+quad_form) is the worked example to copy.
+
+## 1. DCP rules and numeric value (cvxpy's `Atom` methods)
+
+Fill a `type(atom_rules)` with procedure pointers and register it once:
+
+```fortran
+integer, save :: k_myatom = 0
+
+subroutine init_atoms()
+type(atom_rules) :: r
+if (k_myatom > 0) return
+r = atom_rules()
+r%name = 'myatom'
+r%atom_convex => my_convex      ! logical function(id): is_atom_convex
+r%atom_concave => my_concave    ! logical function(id): is_atom_concave
+r%incr => my_incr               ! logical function(id, i): is_incr(i), i = 1, 2, ...
+r%decr => my_decr               ! logical function(id, i): is_decr(i)
+r%sign => my_sign               ! subroutine(id, nonneg, nonpos): sign_from_args
+r%numeric => my_numeric         ! function(id, vals) -> real(dp) (rows, cols)
+r%quadratic => my_quadratic     ! optional: is_quadratic (default: is_affine)
+r%quad_term => my_quad_term     ! optional: has_quadratic_term (default: .false.)
+k_myatom = register_atom(r)
+call register_canon(k_myatom, cone=my_cone_canon, quad=my_quad_canon)  ! see 2.
+end subroutine init_atoms
+```
+
+The functions receive the node id; the node's arguments are `pool(id)%args(:)` (node ids),
+its shape `pool(id)%rows`, `pool(id)%cols`, and atom data may be stored in `pool(id)%ipar`
+(integers), `pool(id)%rpar` (reals) and `pool(id)%sdata` (a sparse matrix) when the node is
+created. Use `is_nonneg_id`, `is_nonpos_id`, `is_constant_id`, `is_affine_id`, `is_convex_id`,
+`is_psd_id`, ... on the arguments. `numeric` receives the argument values as
+`type(dense_array) :: vals(:)` (`vals(i)%a(:, :)`).
+
+The generic DCP composition rule (cvxpy's `Atom.is_convex`) is applied by the core: the node is
+convex if it is constant, or the atom is convex and every argument is affine, or convex where
+the atom is increasing, or concave where it is decreasing (and symmetrically for concave).
+Signs and curvatures are cached in the node.
+
+The constructor checks the arguments, calls `init_atoms()` and creates the node:
+
+```fortran
+type(expr) function myatom(x) result(e)
+type(expr), intent(in) :: x
+call init_atoms()
+e%id = new_node(k_myatom, 1, 1, args=[x%id], rpar=[p])
+end function myatom
+```
+
+Never keep a pointer into `pool` across a call that creates nodes (`new_node`, any operator or
+constructor): the pool may be reallocated. Copy components to locals first.
+
+## 2. Canonicalizers (cvxpy's `reductions/dcp2cone/canonicalizers`)
+
+A canonicalizer has the interface `canon_fn` of `cvf_canon`:
+
+```fortran
+subroutine my_cone_canon(id, args, out, cons)
+integer, intent(in) :: id                       ! the original node (for its data)
+type(expr), intent(in) :: args(:)               ! the canonicalized arguments
+type(expr), intent(out) :: out                  ! affine replacement of the node
+type(constraint), allocatable, intent(out) :: cons(:)  ! new constraints
+```
+
+It builds new variables with `variable(...)` and constraints with the relational operators and
+cone constructors (`==`, `<=`, `>=`, `soc`, `psd`, `expcone`, `powcone3d`, `zero`, `nonneg`).
+Write them in the same order as cvxpy's canonicalizer: the order of the new variables and
+constraints determines the stuffed data, which the tests compare with cvxpy.
+
+The optional `quad` canonicalizer is used instead when the problem's objective has a quadratic
+term and the node is in the affine head of the objective (cvxpy's `QUAD_CANON_METHODS`); it may
+return `symbolic_quad_form(t, P, mode, nonneg)` terms (from `cvf_atoms_quad`), which become the
+matrix P of the QP. It can fall back to the cone canonicalizer (see `qol_quad_canon`).
+
+Register both with `register_canon(kind, cone=..., quad=...)`.
+
+## 3. Coefficient extraction
+
+Nothing to do for nonlinear atoms: canonicalization replaces them by affine expressions before
+the coefficient backend (`cvf_linop%affine_coeffs`) runs.
+
+For a new *affine* atom, either
+
+* compose existing affine atoms (preferred), or
+* use `linear_map(x, M, rows, cols)` (`k_linmap`): vec(out) = M vec(x) for a sparse M, or
+* add a core kind: a `k_...` constant in `cvf_expression` (with its sign, monotonicity and
+  numeric value in `sign_of`, `is_incr_id`, `is_decr_id`, `evaluate`, and `kind_name`), its
+  constructor in `cvf_atoms_affine`, and its matrices L_i (vec(out) = sum_i L_i vec(arg_i)) in
+  `arg_map` of `cvf_linop`.
+
+## 4. Tests
+
+Add the atom to a problem in `tools/ref_core.py` (or a new `tools/ref_<area>.py`) to compare the
+stuffed data (`A`, `b`, `q`, `P`, cones) and the solution with cvxpy solving with CLARABEL.
