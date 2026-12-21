@@ -1,0 +1,820 @@
+!> The reduction chain from a DCP problem to the conic data of Clarabel, and the inversion of
+!> the solution.  Translated from cvxpy reductions/flip_objective.py, dcp2cone/dcp2cone.py,
+!> canonicalization.py, cvx_attr2constr.py, cone2cone/exact.py (PSD -> SvecPSD, NonPos ->
+!> NonNeg), dcp2cone/cone_matrix_stuffing.py, matrix_stuffing.py, inverse_data.py,
+!> solvers/conic_solvers/conic_solver.py (format_constraints, apply) and clarabel_conif.py.
+!>
+!> The steps reproduce cvxpy's chain for solver=CLARABEL, so that the variable order, the
+!> constraint order and the stuffed data (P, q, A, b, cones) equal cvxpy's get_problem_data:
+!>   FlipObjective (maximize) -> Dcp2Cone (quad_obj when the objective has a quadratic term)
+!>   -> CvxAttr2Constr (attribute and bound constraints placed first) -> ExactCone2Cone
+!>   (PSD -> scaled upper triangle) -> ConeMatrixStuffing (grouped Zero, NonNeg, SOC, PSD,
+!>   ExpCone, PowCone3D) -> ConicSolver.format_constraints (Clarabel's A x + s = b, s in K).
+!> CvxAttr2Constr needs no copy of the expression trees: a variable with a symmetric attribute
+!> is mapped by the coefficient backend to its upper triangle, and the other attributes only
+!> add constraints.
+!>
+!> Canonicalizers of nonlinear atoms are registered with register_canon (see
+!> doc/adding_atoms.md): canon(id, args, out, cons) receives the node and its canonicalized
+!> arguments and returns an affine (or SymbolicQuadForm) expression and new constraints.
+module cvf_canon
+use cvf_kinds, only: dp, nan, raise_error, cvf_value_error, cvf_type_error, &
+   cvf_not_implemented, pos_inf, neg_inf
+use cvf_sparse, only: csc_matrix, csc_from_triplets, csc_to_dense, csc_nnz
+use cvf_expression
+use cvf_atoms_affine
+use cvf_constraint
+use cvf_linop
+use cvf_clarabel, only: cone_spec, zero_cone, nonneg_cone, soc_cone, cl_exp_cone => exp_cone, &
+   pow_cone, psd_triangle_cone
+implicit none
+private
+
+public :: canon_fn, register_canon, problem_data, build_problem_data, recover_values, &
+   recover_duals, clear_values
+
+abstract interface
+   !> canonicalize node id with canonicalized arguments args: out (affine, or with
+   !> SymbolicQuadForm terms for the quadratic path) and the new constraints cons
+   subroutine canon_fn(id, args, out, cons)
+      import :: expr, constraint
+      integer, intent(in) :: id
+      type(expr), intent(in) :: args(:)
+      type(expr), intent(out) :: out
+      type(constraint), allocatable, intent(out) :: cons(:)
+   end subroutine canon_fn
+end interface
+
+type :: canon_entry
+   procedure(canon_fn), pointer, nopass :: cone => null() !< Dcp2Cone canonicalizer
+   procedure(canon_fn), pointer, nopass :: quad => null() !< quadratic-objective canonicalizer
+end type canon_entry
+
+type(canon_entry), allocatable, save :: canon_table(:)
+
+!> the stuffed conic problem (cvxpy's get_problem_data(solver=CLARABEL) data) and the data
+!> needed to recover the solution
+type, public :: problem_data
+   type(csc_matrix) :: p                     !< quadratic objective (full symmetric), n x n
+   real(kind=dp), allocatable :: q(:)        !< linear objective
+   real(kind=dp) :: offset = 0.0_dp          !< constant of the objective
+   type(csc_matrix) :: a                     !< A x + s = b, s in the cones
+   real(kind=dp), allocatable :: b(:)
+   logical :: quad_obj = .false.             !< P present (cvxpy's data has a 'P' key)
+   type(cone_spec), allocatable :: cones(:)  !< Clarabel cones in order
+   integer :: dims_zero = 0, dims_nonneg = 0, dims_exp = 0
+   integer, allocatable :: dims_soc(:), dims_psd(:)
+   real(kind=dp), allocatable :: dims_p3d(:)
+   ! inverse data
+   integer, allocatable :: var_ids(:)        !< variable nodes in the order of x
+   integer, allocatable :: var_off(:)        !< their 0-based offsets in x
+   integer, allocatable :: final_cons(:)     !< constraints in the order of the rows of A
+   integer, allocatable :: final_row(:)      !< their first row (0-based)
+   integer, allocatable :: user_cons(:)      !< the problem's constraints
+   integer, allocatable :: user_final(:)     !< index in final_cons of each of them
+end type problem_data
+
+contains
+
+!> register the canonicalizers of atom kind (cone: always; quad: when the atom is in the
+!> affine head of a quadratic objective)
+subroutine register_canon(kind, cone, quad)
+integer, intent(in) :: kind
+procedure(canon_fn), optional :: cone, quad
+type(canon_entry), allocatable :: tmp(:)
+integer :: i
+i = kind - k_first_atom + 1
+if (i < 1) call raise_error(cvf_value_error, 'register_canon: not an atom kind')
+if (.not. allocated(canon_table)) allocate (canon_table(max(16, i)))
+if (size(canon_table) < i) then
+   allocate (tmp(max(2*size(canon_table), i)))
+   tmp(1:size(canon_table)) = canon_table
+   call move_alloc(tmp, canon_table)
+end if
+if (present(cone)) canon_table(i)%cone => cone
+if (present(quad)) canon_table(i)%quad => quad
+end subroutine register_canon
+
+subroutine push(list, n, v)
+integer, allocatable, intent(inout) :: list(:)
+integer, intent(inout) :: n
+integer, intent(in) :: v
+integer, allocatable :: tmp(:)
+if (.not. allocated(list)) allocate (list(16))
+if (n == size(list)) then
+   allocate (tmp(2*n))
+   tmp(1:n) = list(1:n)
+   call move_alloc(tmp, list)
+end if
+n = n + 1
+list(n) = v
+end subroutine push
+
+! ================================ Dcp2Cone ===============================================
+
+!> canonicalize the tree of node id; affine_above: the path to the root is affine
+recursive subroutine canon_tree(id, affine_above, quad_obj, cache, out, cons, ncons)
+integer, intent(in) :: id
+logical, intent(in) :: affine_above, quad_obj
+integer, intent(inout) :: cache(:, 0:)
+integer, intent(out) :: out
+integer, allocatable, intent(inout) :: cons(:)
+integer, intent(inout) :: ncons
+integer :: k, na, i, ai, slot
+integer, allocatable :: args(:), newargs(:)
+logical :: changed, aff
+type(expr), allocatable :: ea(:)
+type(expr) :: o
+type(constraint), allocatable :: c(:)
+k = pool(id)%kind
+if (k <= k_constant .or. is_constant_id(id)) then
+   out = id
+   return
+end if
+slot = merge(1, 0, affine_above)
+if (id <= size(cache, 1)) then
+   if (cache(id, slot) > 0) then
+      out = cache(id, slot)
+      return
+   end if
+end if
+aff = k < k_first_atom
+args = pool(id)%args
+na = size(args)
+allocate (newargs(na))
+changed = .false.
+do i = 1, na
+   call canon_tree(args(i), aff .and. affine_above, quad_obj, cache, ai, cons, ncons)
+   newargs(i) = ai
+   if (ai /= args(i)) changed = .true.
+end do
+if (k >= k_first_atom) then
+   allocate (ea(na))
+   ea%id = newargs
+   i = k - k_first_atom + 1
+   if (.not. allocated(canon_table)) call no_canon(k)
+   if (i > size(canon_table)) call no_canon(k)
+   if (quad_obj .and. affine_above .and. associated(canon_table(i)%quad)) then
+      call canon_table(i)%quad(id, ea, o, c)
+   else if (associated(canon_table(i)%cone)) then
+      call canon_table(i)%cone(id, ea, o, c)
+   else
+      call no_canon(k)
+   end if
+   out = o%id
+   if (allocated(c)) then
+      do i = 1, size(c)
+         call push(cons, ncons, c(i)%id)
+      end do
+   end if
+else if (changed) then
+   out = copy_with_args(id, newargs)
+else
+   out = id
+end if
+if (id <= size(cache, 1)) cache(id, slot) = out
+end subroutine canon_tree
+
+subroutine no_canon(k)
+integer, intent(in) :: k
+call raise_error(cvf_not_implemented, 'no canonicalizer for atom '//kind_name(k))
+end subroutine no_canon
+
+! ================================ the chain ==============================================
+
+!> build the Clarabel data of the problem: minimize (sense = 1) or maximize (sense = -1)
+!> objective obj subject to the constraints cons
+subroutine build_problem_data(obj, sense, cons, data, stat, errmsg)
+type(expr), intent(in) :: obj
+integer, intent(in) :: sense
+type(constraint), intent(in) :: cons(:)
+type(problem_data), intent(out) :: data
+integer, intent(out), optional :: stat
+character(len=:), allocatable, intent(out), optional :: errmsg
+integer, allocatable :: cache(:, :), c1(:), c2(:), user_c1(:), vars(:), fin(:), lowered(:)
+integer, allocatable :: order(:), pos(:)
+logical, allocatable :: seen(:)
+integer :: n1, n2, nv, i, j, obj_c, id, nattr, nf, grp
+logical :: quad_obj
+type(expr) :: o
+integer, parameter :: groups(6) = [c_zero, c_nonneg, c_soc, c_svec_psd, c_exp, c_pow3d]
+
+if (present(stat)) stat = 0
+if (nsize(obj) /= 1) then
+   call raise_error(cvf_value_error, 'The objective must resolve to a scalar.', stat, errmsg)
+   return
+end if
+! DCP check (cvxpy's Dcp2Cone.accepts after FlipObjective)
+if (.not. problem_is_dcp(obj, sense, cons)) then
+   call raise_error(cvf_type_error, 'Problem does not follow DCP rules.', stat, errmsg)
+   return
+end if
+do i = 1, size(cons)
+   do j = 1, size(cpool(cons(i)%id)%args)
+      call check_no_integer(cpool(cons(i)%id)%args(j), stat, errmsg)
+   end do
+end do
+call check_no_integer(obj%id, stat, errmsg)
+if (present(stat)) then
+   if (stat /= 0) return
+end if
+
+! FlipObjective
+o = obj
+if (sense < 0) o = neg(obj)
+quad_obj = has_quadratic_term_id(o%id)
+data%quad_obj = quad_obj
+
+! Dcp2Cone: objective first, then each constraint as aux + [canonical]
+allocate (cache(npool, 0:1))
+cache = 0
+n1 = 0
+call canon_tree(o%id, .true., quad_obj, cache, obj_c, c1, n1)
+allocate (user_c1(size(cons)))
+do i = 1, size(cons)
+   call canon_constraint(cons(i)%id, quad_obj, cache, c1, n1, id)
+   call push(c1, n1, id)
+   user_c1(i) = n1
+end do
+
+! CvxAttr2Constr: attribute constraints for the variables in order, placed first
+allocate (seen(npool))
+seen = .false.
+nv = 0
+call collect_leaves(obj_c, k_variable, vars, nv, seen)
+do i = 1, n1
+   do j = 1, size(cpool(c1(i))%args)
+      call collect_leaves(cpool(c1(i))%args(j), k_variable, vars, nv, seen)
+   end do
+end do
+n2 = 0
+do i = 1, nv
+   call attr_constraints(vars(i), c2, n2)
+end do
+nattr = n2
+do i = 1, n1
+   call push(c2, n2, c1(i))
+end do
+
+! lower to the cones (Equality -> Zero, Inequality -> NonNeg, NonPos -> NonNeg,
+! PSD -> SvecPSD, SOC axis 1 -> axis 0)
+allocate (lowered(n2))
+do i = 1, n2
+   lowered(i) = lower_constraint(c2(i))
+end do
+
+! variables of the final problem: objective, then constraints (cvxpy's InverseData)
+deallocate (seen, vars)
+allocate (seen(npool))
+seen = .false.
+nv = 0
+call collect_leaves(obj_c, k_variable, vars, nv, seen)
+do i = 1, n2
+   do j = 1, size(cpool(c2(i))%args)
+      call collect_leaves(cpool(c2(i))%args(j), k_variable, vars, nv, seen)
+   end do
+end do
+if (nv == 0) allocate (vars(0))
+data%var_ids = vars(1:nv)
+
+! group the constraints by cone (stable)
+allocate (order(n2), pos(n2))
+nf = 0
+do grp = 1, size(groups)
+   do i = 1, n2
+      if (cpool(lowered(i))%kind == groups(grp)) then
+         nf = nf + 1
+         order(nf) = i
+         pos(i) = nf
+      end if
+   end do
+end do
+if (nf /= n2) call raise_error(cvf_not_implemented, 'unsupported constraint kind')
+fin = lowered(order(1:nf))
+data%final_cons = fin
+data%user_cons = cons%id
+allocate (data%user_final(size(cons)))
+do i = 1, size(cons)
+   data%user_final(i) = pos(nattr + user_c1(i))
+end do
+
+call stuff(obj_c, quad_obj, data)
+end subroutine build_problem_data
+
+!> problem DCP: convex objective for minimize, concave for maximize, DCP constraints
+logical function problem_is_dcp(obj, sense, cons)
+type(expr), intent(in) :: obj
+integer, intent(in) :: sense
+type(constraint), intent(in) :: cons(:)
+integer :: i
+if (sense > 0) then
+   problem_is_dcp = is_convex_id(obj%id)
+else
+   problem_is_dcp = is_concave_id(obj%id)
+end if
+do i = 1, size(cons)
+   problem_is_dcp = problem_is_dcp .and. con_is_dcp(cons(i))
+end do
+end function problem_is_dcp
+
+recursive subroutine check_no_integer(id, stat, errmsg)
+integer, intent(in) :: id
+integer, intent(out), optional :: stat
+character(len=:), allocatable, intent(out), optional :: errmsg
+integer :: i
+if (pool(id)%kind == k_variable) then
+   if (pool(id)%boolean .or. pool(id)%integral) call raise_error(cvf_value_error, &
+      'Clarabel cannot solve mixed-integer problems (boolean or integer variable '// &
+      pool(id)%name//').', stat, errmsg)
+   return
+end if
+do i = 1, size(pool(id)%args)
+   call check_no_integer(pool(id)%args(i), stat, errmsg)
+end do
+end subroutine check_no_integer
+
+!> canonicalize the arguments of constraint cid (aux constraints are appended to cons) and
+!> return the canonical constraint
+subroutine canon_constraint(cid, quad_obj, cache, cons, ncons, out)
+integer, intent(in) :: cid
+logical, intent(in) :: quad_obj
+integer, intent(inout) :: cache(:, 0:)
+integer, allocatable, intent(inout) :: cons(:)
+integer, intent(inout) :: ncons
+integer, intent(out) :: out
+integer, allocatable :: args(:), newargs(:)
+integer :: i, ai
+logical :: changed
+type(constraint) :: c
+args = cpool(cid)%args
+allocate (newargs(size(args)))
+changed = .false.
+do i = 1, size(args)
+   call canon_tree(args(i), .false., quad_obj, cache, ai, cons, ncons)
+   newargs(i) = ai
+   if (ai /= args(i)) changed = .true.
+end do
+if (changed) then
+   if (allocated(cpool(cid)%alpha)) then
+      c = new_constraint(cpool(cid)%kind, newargs, cpool(cid)%rows, cpool(cid)%cols, &
+         axis=cpool(cid)%axis, alpha=cpool(cid)%alpha)
+   else
+      c = new_constraint(cpool(cid)%kind, newargs, cpool(cid)%rows, cpool(cid)%cols, &
+         axis=cpool(cid)%axis)
+   end if
+   out = c%id
+else
+   out = cid
+end if
+end subroutine canon_constraint
+
+!> constraints implied by the attributes of variable id (cvxpy's CvxAttr2Constr with
+!> reduce_bounds and Leaf._bound_domain)
+subroutine attr_constraints(id, list, n)
+integer, intent(in) :: id
+integer, allocatable, intent(inout) :: list(:)
+integer, intent(inout) :: n
+type(expr) :: x
+type(constraint) :: c
+real(kind=dp), allocatable :: b(:, :)
+x%id = id
+if (pool(id)%psd) then
+   c = psd(x)
+   call push(list, n, c%id)
+else if (pool(id)%nsd) then
+   c = nsd(x)
+   call push(list, n, c%id)
+end if
+if (pool(id)%nonneg) then
+   c = x >= 0.0_dp
+   call push(list, n, c%id)
+end if
+if (pool(id)%nonpos) then
+   c = x <= 0.0_dp
+   call push(list, n, c%id)
+end if
+if (allocated(pool(id)%lb)) then
+   b = pool(id)%lb
+   call bound_constraint(x, b, .true., list, n)
+end if
+if (allocated(pool(id)%ub)) then
+   b = pool(id)%ub
+   call bound_constraint(x, b, .false., list, n)
+end if
+end subroutine attr_constraints
+
+!> x >= lb or x <= ub; array bounds select the finite entries in numpy's (row-major) order
+subroutine bound_constraint(x, bnd, lower, list, n)
+type(expr), intent(in) :: x
+real(kind=dp), intent(in) :: bnd(:, :)
+logical, intent(in) :: lower
+integer, allocatable, intent(inout) :: list(:)
+integer, intent(inout) :: n
+type(constraint) :: c
+integer, allocatable :: lin(:)
+real(kind=dp), allocatable :: vals(:)
+integer :: i, j, m, k
+logical :: fin
+if (size(bnd) == 1 .and. nsize(x) /= 1) then
+   if (lower) then
+      fin = bnd(1, 1) > neg_inf()
+      if (fin) c = x >= bnd(1, 1)
+   else
+      fin = bnd(1, 1) < pos_inf()
+      if (fin) c = x <= bnd(1, 1)
+   end if
+   if (fin) call push(list, n, c%id)
+   return
+end if
+if (size(bnd) == 1) then
+   if (lower .and. bnd(1, 1) > neg_inf()) then
+      c = x >= bnd(1, 1)
+      call push(list, n, c%id)
+   else if (.not. lower .and. bnd(1, 1) < pos_inf()) then
+      c = x <= bnd(1, 1)
+      call push(list, n, c%id)
+   end if
+   return
+end if
+m = size(bnd, 1)
+allocate (lin(size(bnd)), vals(size(bnd)))
+k = 0
+do i = 1, m
+   do j = 1, size(bnd, 2)
+      if (lower) then
+         fin = bnd(i, j) > neg_inf()
+      else
+         fin = bnd(i, j) < pos_inf()
+      end if
+      if (fin) then
+         k = k + 1
+         lin(k) = i + (j - 1)*m
+         vals(k) = bnd(i, j)
+      end if
+   end do
+end do
+if (k == 0) return
+if (lower) then
+   c = select_entries(x, lin(1:k), k, 1) >= vals(1:k)
+else
+   c = select_entries(x, lin(1:k), k, 1) <= vals(1:k)
+end if
+call push(list, n, c%id)
+end subroutine bound_constraint
+
+!> the cone form of constraint cid (cvxpy's lower_equality, lower_ineq_to_nonneg,
+!> NonPos -> NonNeg and PSD -> SvecPSD)
+integer function lower_constraint(cid) result(out)
+integer, intent(in) :: cid
+type(expr) :: a1, a2
+type(constraint) :: c
+integer :: k
+k = cpool(cid)%kind
+a1%id = cpool(cid)%args(1)
+if (size(cpool(cid)%args) > 1) a2%id = cpool(cid)%args(2)
+select case (k)
+case (c_equality)
+   c = new_constraint(c_zero, [sum_id(a1, neg(a2))], cpool(cid)%rows, cpool(cid)%cols)
+case (c_inequality)
+   c = new_constraint(c_nonneg, [sum_id(a2, neg(a1))], cpool(cid)%rows, cpool(cid)%cols)
+case (c_nonpos)
+   a2 = neg(a1)
+   c = new_constraint(c_nonneg, [a2%id], cpool(cid)%rows, cpool(cid)%cols)
+case (c_psd)
+   c = new_constraint(c_svec_psd, [a1%id], nrows(a1)*(nrows(a1) + 1)/2, 1)
+case (c_soc)
+   if (cpool(cid)%axis == 1) then
+      a2 = transpose(a2)
+      c = new_constraint(c_soc, [a1%id, a2%id], cpool(cid)%rows, cpool(cid)%cols, axis=0)
+   else
+      out = cid
+      return
+   end if
+case default
+   out = cid
+   return
+end select
+out = c%id
+contains
+   integer function sum_id(a, b)
+   type(expr), intent(in) :: a, b
+   type(expr) :: e
+   e = a + b
+   sum_id = e%id
+   end function sum_id
+end function lower_constraint
+
+! ================================ matrix stuffing ========================================
+
+!> the cone expression coefficients [A_e | b_e] of a lowered constraint, rows in the order
+!> of the solver's cone (cvxpy's format_constraints), with nx + 1 columns
+function cone_coeffs(cid, vm) result(g)
+integer, intent(in) :: cid
+type(var_map), intent(in) :: vm
+type(csc_matrix) :: g
+type(csc_matrix) :: st, perm
+integer, allocatable :: args(:), r(:), c(:)
+real(kind=dp), allocatable :: v(:)
+integer :: k, i, j, nc, cs, xd, n, kk, tot
+real(kind=dp) :: s2
+args = cpool(cid)%args
+k = cpool(cid)%kind
+select case (k)
+case (c_zero, c_nonneg)
+   g = affine_coeffs(args(1), vm)
+case (c_soc)
+   nc = cpool(cid)%cols
+   cs = cpool(cid)%rows
+   xd = cs - 1
+   st = stack2(affine_coeffs(args(1), vm), affine_coeffs(args(2), vm))
+   tot = nc*cs
+   allocate (r(tot), c(tot), v(tot))
+   kk = 0
+   do j = 1, nc
+      kk = kk + 1
+      r(kk) = (j - 1)*cs + 1
+      c(kk) = j
+      do i = 1, xd
+         kk = kk + 1
+         r(kk) = (j - 1)*cs + 1 + i
+         c(kk) = nc + (j - 1)*xd + i
+      end do
+   end do
+   v = 1.0_dp
+   perm = csc_from_triplets(tot, tot, r, c, v)
+   g = csc_matmul(perm, st)
+case (c_svec_psd)
+   n = pool(args(1))%rows
+   s2 = sqrt(2.0_dp)
+   allocate (r(n*n), c(n*n), v(n*n))
+   kk = 0
+   tot = 0
+   do j = 1, n
+      do i = 1, j
+         tot = tot + 1
+         if (i == j) then
+            kk = kk + 1
+            r(kk) = tot
+            c(kk) = (j - 1)*n + i
+            v(kk) = 1.0_dp
+         else
+            kk = kk + 1
+            r(kk) = tot
+            c(kk) = (j - 1)*n + i
+            v(kk) = s2/2.0_dp
+            kk = kk + 1
+            r(kk) = tot
+            c(kk) = (i - 1)*n + j
+            v(kk) = s2/2.0_dp
+         end if
+      end do
+   end do
+   perm = csc_from_triplets(tot, n*n, r(1:kk), c(1:kk), v(1:kk))
+   g = csc_matmul(perm, affine_coeffs(args(1), vm))
+case (c_exp, c_pow3d)
+   nc = cpool(cid)%cols
+   st = stack2(stack2(affine_coeffs(args(1), vm), affine_coeffs(args(2), vm)), &
+      affine_coeffs(args(3), vm))
+   tot = 3*nc
+   allocate (r(tot), c(tot), v(tot))
+   kk = 0
+   do j = 1, nc
+      do i = 1, 3
+         kk = kk + 1
+         r(kk) = (j - 1)*3 + i
+         c(kk) = (i - 1)*nc + j
+      end do
+   end do
+   v = 1.0_dp
+   perm = csc_from_triplets(tot, tot, r, c, v)
+   g = csc_matmul(perm, st)
+case default
+   call raise_error(cvf_not_implemented, 'cone_coeffs: unsupported constraint')
+end select
+end function cone_coeffs
+
+function stack2(a, b) result(c)
+type(csc_matrix), intent(in) :: a, b
+type(csc_matrix) :: c
+integer, allocatable :: r1(:), c1(:), r2(:), c2(:)
+real(kind=dp), allocatable :: v1(:), v2(:)
+call csc_get_triplets(a, r1, c1, v1)
+call csc_get_triplets(b, r2, c2, v2)
+c = csc_from_triplets(a%m + b%m, a%n, [r1, r2 + a%m], [c1, c2], [v1, v2])
+end function stack2
+
+!> objective and constraint data (ConeMatrixStuffing + ConicSolver.apply)
+subroutine stuff(obj_c, quad_obj, data)
+integer, intent(in) :: obj_c
+logical, intent(in) :: quad_obj
+type(problem_data), intent(inout) :: data
+type(var_map) :: vm
+type(csc_matrix) :: g
+real(kind=dp), allocatable :: row(:, :), bb(:)
+integer, allocatable :: tr(:), tc(:), r(:), c(:)
+real(kind=dp), allocatable :: tv(:), v(:)
+integer :: nx, i, k, m, nf, cid, kind, nc, ncone, j, nz
+real(kind=dp) :: sgn
+type(csc_matrix), allocatable :: gs(:)
+type(cone_spec), allocatable :: cones(:)
+vm = build_var_map(data%var_ids)
+nx = vm%nx
+allocate (data%var_off(size(data%var_ids)))
+do i = 1, size(data%var_ids)
+   data%var_off(i) = vm%off(data%var_ids(i))
+end do
+! objective
+if (quad_obj) then
+   call quad_coeffs(obj_c, data%var_ids, data%p, data%q, data%offset)
+else
+   g = affine_coeffs(obj_c, vm)
+   row = csc_to_dense(g)
+   data%q = row(1, 1:nx)
+   data%offset = row(1, nx + 1)
+   data%p = csc_from_triplets(nx, nx, [integer ::], [integer ::], [real(kind=dp) ::])
+end if
+! constraints
+nf = size(data%final_cons)
+allocate (data%final_row(nf), gs(nf))
+m = 0
+nz = 0
+do i = 1, nf
+   gs(i) = cone_coeffs(data%final_cons(i), vm)
+   data%final_row(i) = m
+   m = m + gs(i)%m
+   nz = nz + csc_nnz(gs(i))
+end do
+allocate (tr(nz), tc(nz), tv(nz), bb(m))
+bb = 0.0_dp
+nz = 0
+allocate (data%dims_soc(0), data%dims_psd(0), data%dims_p3d(0))
+do i = 1, nf
+   cid = data%final_cons(i)
+   kind = cpool(cid)%kind
+   call csc_get_triplets(gs(i), r, c, v)
+   sgn = -1.0_dp
+   if (kind == c_zero) sgn = 1.0_dp
+   do k = 1, size(r)
+      if (c(k) == nx + 1) then
+         bb(data%final_row(i) + r(k)) = bb(data%final_row(i) + r(k)) - sgn*v(k)
+      else
+         nz = nz + 1
+         tr(nz) = data%final_row(i) + r(k)
+         tc(nz) = c(k)
+         tv(nz) = sgn*v(k)
+      end if
+   end do
+   select case (kind)
+   case (c_zero)
+      data%dims_zero = data%dims_zero + gs(i)%m
+   case (c_nonneg)
+      data%dims_nonneg = data%dims_nonneg + gs(i)%m
+   case (c_soc)
+      nc = cpool(cid)%cols
+      data%dims_soc = [data%dims_soc, (cpool(cid)%rows, j=1, nc)]
+   case (c_svec_psd)
+      data%dims_psd = [data%dims_psd, pool(cpool(cid)%args(1))%rows]
+   case (c_exp)
+      data%dims_exp = data%dims_exp + cpool(cid)%cols
+   case (c_pow3d)
+      data%dims_p3d = [data%dims_p3d, cpool(cid)%alpha]
+   end select
+end do
+data%a = csc_from_triplets(m, nx, tr(1:nz), tc(1:nz), tv(1:nz))
+data%b = bb
+! cones in Clarabel order (cvxpy's dims_to_solver_cones)
+ncone = 0
+allocate (cones(2 + size(data%dims_soc) + size(data%dims_psd) + data%dims_exp + &
+   size(data%dims_p3d)))
+if (data%dims_zero > 0) then
+   ncone = ncone + 1
+   cones(ncone) = zero_cone(data%dims_zero)
+end if
+if (data%dims_nonneg > 0) then
+   ncone = ncone + 1
+   cones(ncone) = nonneg_cone(data%dims_nonneg)
+end if
+do i = 1, size(data%dims_soc)
+   ncone = ncone + 1
+   cones(ncone) = soc_cone(data%dims_soc(i))
+end do
+do i = 1, size(data%dims_psd)
+   ncone = ncone + 1
+   cones(ncone) = psd_triangle_cone(data%dims_psd(i))
+end do
+do i = 1, data%dims_exp
+   ncone = ncone + 1
+   cones(ncone) = cl_exp_cone()
+end do
+do i = 1, size(data%dims_p3d)
+   ncone = ncone + 1
+   cones(ncone) = pow_cone(data%dims_p3d(i))
+end do
+data%cones = cones(1:ncone)
+end subroutine stuff
+
+! ================================ solution recovery ======================================
+
+!> store the values of the problem's variables from the solver's x (cvxpy's
+!> ConeMatrixStuffing.invert and CvxAttr2Constr.invert with projection onto the attributes)
+subroutine recover_values(data, x)
+type(problem_data), intent(in) :: data
+real(kind=dp), intent(in) :: x(:)
+integer :: i, id, off, n, m, k, ii, jj
+real(kind=dp), allocatable :: v(:, :), t(:)
+do i = 1, size(data%var_ids)
+   id = data%var_ids(i)
+   off = data%var_off(i)
+   m = pool(id)%rows
+   n = pool(id)%cols
+   if (has_dim_reducing_attr(id)) then
+      t = x(off + 1:off + m*(m + 1)/2)
+      allocate (v(m, m))
+      k = 0
+      do ii = 1, m
+         do jj = ii, m
+            k = k + 1
+            v(ii, jj) = t(k)
+            v(jj, ii) = t(k)
+         end do
+      end do
+   else
+      v = reshape(x(off + 1:off + m*n), [m, n])
+      if (pool(id)%nonneg .and. pool(id)%nonpos) then
+         v = 0.0_dp
+      else if (pool(id)%nonpos) then
+         v = min(v, 0.0_dp)
+      else if (pool(id)%nonneg) then
+         v = max(v, 0.0_dp)
+      else if (allocated(pool(id)%lb) .or. allocated(pool(id)%ub)) then
+         if (allocated(pool(id)%lb)) then
+            if (size(pool(id)%lb) == 1) then
+               v = max(v, pool(id)%lb(1, 1))
+            else
+               v = max(v, pool(id)%lb)
+            end if
+         end if
+         if (allocated(pool(id)%ub)) then
+            if (size(pool(id)%ub) == 1) then
+               v = min(v, pool(id)%ub(1, 1))
+            else
+               v = min(v, pool(id)%ub)
+            end if
+         end if
+      end if
+   end if
+   call set_leaf_value_internal(id, v)
+   deallocate (v)
+end do
+end subroutine recover_values
+
+!> clear the values of the problem's variables (infeasible or unbounded problems)
+subroutine clear_values(data)
+type(problem_data), intent(in) :: data
+integer :: i
+do i = 1, size(data%var_ids)
+   call set_leaf_value_internal(data%var_ids(i))
+end do
+end subroutine clear_values
+
+!> store the dual values of the problem's constraints from the solver's z
+subroutine recover_duals(data, z)
+type(problem_data), intent(in) :: data
+real(kind=dp), intent(in) :: z(:)
+integer :: i, f, cid, r0, sz, n, k, ii, jj
+real(kind=dp), allocatable :: d(:), full(:, :)
+real(kind=dp) :: s2
+s2 = sqrt(2.0_dp)
+do i = 1, size(data%user_cons)
+   f = data%user_final(i)
+   cid = data%final_cons(f)
+   r0 = data%final_row(f)
+   if (f < size(data%final_cons)) then
+      sz = data%final_row(f + 1) - r0
+   else
+      sz = size(z) - r0
+   end if
+   d = z(r0 + 1:r0 + sz)
+   if (cpool(cid)%kind == c_svec_psd) then
+      n = pool(cpool(cid)%args(1))%rows
+      allocate (full(n, n))
+      k = 0
+      do jj = 1, n
+         do ii = 1, jj
+            k = k + 1
+            if (ii == jj) then
+               full(ii, jj) = d(k)
+            else
+               full(ii, jj) = d(k)/s2
+               full(jj, ii) = d(k)/s2
+            end if
+         end do
+      end do
+      d = vecf(full)
+      deallocate (full)
+   end if
+   call set_dual_internal(data%user_cons(i), d)
+end do
+end subroutine recover_duals
+
+end module cvf_canon

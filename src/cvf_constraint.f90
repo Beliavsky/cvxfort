@@ -52,7 +52,7 @@ integer, public, protected :: ncpool = 0
 integer, save :: next_uid = 0
 
 public :: operator(==), operator(<=), operator(>=), zero, nonneg, nonpos, soc, psd, nsd, &
-   exp_cone, pow_cone3d, equality, inequality, new_constraint, con_is_dcp, con_size, &
+   expcone, powcone3d, equality, inequality, new_constraint, con_is_dcp, con_size, &
    dual_value, set_dual_internal, num_cones, cone_size_soc, reset_constraints
 
 interface operator(==)
@@ -70,8 +70,8 @@ end interface
 interface nsd
    module procedure nsd_1, nsd_2
 end interface
-interface pow_cone3d
-   module procedure pow_cone3d_r0, pow_cone3d_r1
+interface powcone3d
+   module procedure powcone3d_r0, powcone3d_r1
 end interface
 
 contains
@@ -218,35 +218,35 @@ end function nsd_2
 
 !> exponential cone, elementwise: y exp(x/y) <= z, y > 0 (closure).  The dual value has
 !> shape (3 x number of cones): row k holds the duals of the k-th argument.
-type(constraint) function exp_cone(x, y, z) result(c)
+type(constraint) function expcone(x, y, z) result(c)
 type(expr), intent(in) :: x, y, z
 if (nsize(x) /= nsize(y) .or. nsize(x) /= nsize(z)) &
-   call raise_error(cvf_value_error, 'exp_cone: arguments must have the same size')
+   call raise_error(cvf_value_error, 'expcone: arguments must have the same size')
 c = new_constraint(c_exp, [x%id, y%id, z%id], 3, nsize(x))
-end function exp_cone
+end function expcone
 
 !> 3-d power cone, elementwise: x^alpha y^(1-alpha) >= |z|, x, y >= 0.  Dual value as for
-!> exp_cone.
-type(constraint) function pow_cone3d_r0(x, y, z, alpha) result(c)
+!> expcone.
+type(constraint) function powcone3d_r0(x, y, z, alpha) result(c)
 type(expr), intent(in) :: x, y, z
 real(kind=dp), intent(in) :: alpha
 real(kind=dp), allocatable :: a(:)
 allocate (a(nsize(x)))
 a = alpha
-c = pow_cone3d_r1(x, y, z, a)
-end function pow_cone3d_r0
+c = powcone3d_r1(x, y, z, a)
+end function powcone3d_r0
 
-type(constraint) function pow_cone3d_r1(x, y, z, alpha) result(c)
+type(constraint) function powcone3d_r1(x, y, z, alpha) result(c)
 type(expr), intent(in) :: x, y, z
 real(kind=dp), intent(in) :: alpha(:)
 if (nsize(x) /= nsize(y) .or. nsize(x) /= nsize(z)) &
-   call raise_error(cvf_value_error, 'pow_cone3d: arguments must have the same size')
+   call raise_error(cvf_value_error, 'powcone3d: arguments must have the same size')
 if (size(alpha) /= nsize(x)) &
-   call raise_error(cvf_value_error, 'pow_cone3d: alpha must have one entry per cone')
+   call raise_error(cvf_value_error, 'powcone3d: alpha must have one entry per cone')
 if (any(alpha <= 0.0_dp) .or. any(alpha >= 1.0_dp)) &
-   call raise_error(cvf_value_error, 'pow_cone3d: alpha must be in (0, 1)')
+   call raise_error(cvf_value_error, 'powcone3d: alpha must be in (0, 1)')
 c = new_constraint(c_pow3d, [x%id, y%id, z%id], 3, nsize(x), alpha=alpha)
-end function pow_cone3d_r1
+end function powcone3d_r1
 
 ! ================================ properties =============================================
 

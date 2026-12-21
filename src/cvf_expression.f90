@@ -153,7 +153,7 @@ public :: new_node, variable, parameter, constant, set_value, value, value_vec, 
    has_quadratic_term_id, is_nonneg_id, is_nonpos_id, sign_of, is_incr_id, is_decr_id, &
    is_psd_id, is_nsd_id, is_symmetric_id, collect_leaves, leaf_size, has_dim_reducing_attr, &
    kind_name, curvature_name, sign_name, set_leaf_value_internal, constant_data, vecf, &
-   expr_of, nrows, ncols, nsize, is_scalar_id
+   expr_of, nrows, ncols, nsize, is_scalar_id, copy_with_args
 
 interface constant
    module procedure constant_0, constant_1, constant_2, constant_sp
@@ -252,6 +252,29 @@ if (allocated(rp)) call move_alloc(rp, pool(id)%rpar)
 if (allocated(d)) call move_alloc(d, pool(id)%data)
 if (has_s) pool(id)%sdata = s
 end function new_node
+
+!> a copy of node id (same kind, shape and data) with other arguments
+integer function copy_with_args(id, args) result(nid)
+integer, intent(in) :: id
+integer, intent(in) :: args(:)
+integer :: k, m, n
+integer, allocatable :: a(:), ip(:)
+real(kind=dp), allocatable :: rp(:), d(:, :)
+type(csc_matrix) :: s
+a = args
+k = pool(id)%kind
+m = pool(id)%rows
+n = pool(id)%cols
+if (allocated(pool(id)%ipar)) ip = pool(id)%ipar
+if (allocated(pool(id)%rpar)) rp = pool(id)%rpar
+if (allocated(pool(id)%data)) d = pool(id)%data
+s = pool(id)%sdata
+nid = new_node(k, m, n, args=a, sdata=s)
+if (allocated(ip)) call move_alloc(ip, pool(nid)%ipar)
+if (allocated(rp)) call move_alloc(rp, pool(nid)%rpar)
+if (allocated(d)) call move_alloc(d, pool(nid)%data)
+pool(nid)%sparse = pool(id)%sparse
+end function copy_with_args
 
 !> forget all expressions and constraints' expressions (handles become invalid);
 !> registered atoms are kept
