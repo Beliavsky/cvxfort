@@ -7,6 +7,8 @@ use cvf_clarabel_types, only: clarabel_settings
 use cvf_expression
 use cvf_atoms_affine
 use cvf_atoms_quad
+use cvf_atoms_exp
+use cvf_atoms_psd
 use cvf_constraint
 use cvf_problem
 implicit none
