@@ -138,7 +138,7 @@ if (id <= size(cache, 1)) then
       return
    end if
 end if
-aff = k < k_first_atom
+aff = k < k_first_atom .and. k /= k_cumsum
 args = pool(id)%args
 na = size(args)
 allocate (newargs(na))
@@ -167,6 +167,8 @@ if (k >= k_first_atom) then
          call push(cons, ncons, c(i)%id)
       end do
    end if
+else if (k == k_cumsum) then
+   call cumsum_canon(id, newargs(1), out, cons, ncons)
 else if (changed) then
    out = copy_with_args(id, newargs)
 else
@@ -174,6 +176,40 @@ else
 end if
 if (id <= size(cache, 1)) cache(id, slot) = out
 end subroutine canon_tree
+
+!> cvxpy's cumsum_canon: Y with Y(2:) - Y(:-1) == X(2:) and Y(1) == X(1) along the axis
+subroutine cumsum_canon(id, xid, out, cons, ncons)
+integer, intent(in) :: id, xid
+integer, intent(out) :: out
+integer, allocatable, intent(inout) :: cons(:)
+integer, intent(inout) :: ncons
+type(expr) :: x, y
+type(constraint) :: c1, c2
+integer :: m, n
+m = pool(id)%rows
+n = pool(id)%cols
+x%id = xid
+if (pool(id)%ipar(1) == 1) then
+   if (m == 1) then
+      out = xid
+      return
+   end if
+   y = variable(m, n)
+   c1 = slice(x, 2, m, 1, n) == slice(y, 2, m, 1, n) - slice(y, 1, m - 1, 1, n)
+   c2 = slice(y, 1, 1, 1, n) == slice(x, 1, 1, 1, n)
+else
+   if (n == 1) then
+      out = xid
+      return
+   end if
+   y = variable(m, n)
+   c1 = slice(x, 1, m, 2, n) == slice(y, 1, m, 2, n) - slice(y, 1, m, 1, n - 1)
+   c2 = slice(y, 1, m, 1, 1) == slice(x, 1, m, 1, 1)
+end if
+call push(cons, ncons, c1%id)
+call push(cons, ncons, c2%id)
+out = y%id
+end subroutine cumsum_canon
 
 subroutine no_canon(k)
 integer, intent(in) :: k
