@@ -37,7 +37,7 @@ type(atom_rules) :: r
 if (k_qol > 0) return
 r = atom_rules()
 r%name = 'quad_over_lin'
-r%atom_convex => always
+r%atom_convex => qol_convex
 r%atom_concave => never
 r%incr => qol_incr
 r%decr => qol_decr
@@ -103,6 +103,13 @@ type(expr) function sum_squares(x) result(e)
 type(expr), intent(in) :: x
 e = quad_over_lin_ee(x, constant(1.0_dp))
 end function sum_squares
+
+!> convex; in a DPP scope only when y is parameter-free (cvxpy's quad_over_lin)
+logical function qol_convex(id)
+integer, intent(in) :: id
+qol_convex = .true.
+if (dpp_scope_active()) qol_convex = is_param_free_id(pool(id)%args(2))
+end function qol_convex
 
 logical function qol_incr(id, i)
 integer, intent(in) :: id, i
@@ -221,12 +228,12 @@ end function quad_form_er2
 
 logical function qf_convex(id)
 integer, intent(in) :: id
-qf_convex = is_psd_id(pool(id)%args(2))
+qf_convex = is_constant_id(pool(id)%args(2)) .and. is_psd_id(pool(id)%args(2))
 end function qf_convex
 
 logical function qf_concave(id)
 integer, intent(in) :: id
-qf_concave = is_nsd_id(pool(id)%args(2))
+qf_concave = is_constant_id(pool(id)%args(2)) .and. is_nsd_id(pool(id)%args(2))
 end function qf_concave
 
 logical function qf_incr(id, i)

@@ -9,6 +9,14 @@
 !> convention).  Constant subtrees are evaluated numerically.  Variables with a symmetric
 !> attribute are represented by their upper triangle (cvxpy's CvxAttr2Constr), so their
 !> block is upper_tri_to_full(n).
+!>
+!> Parameters (cvxpy's parametrized coefficient tensor of lin_ops/cvxcore): when the var_map
+!> lists parameters (build_var_map(..., params=...)), parameters are not evaluated but kept
+!> symbolic.  The coefficients then have (np + 1) slices of ncol + 1 columns side by side:
+!> slice 0 is the part independent of the parameters and slice s (s = 1..np) the coefficient
+!> of entry s of the stacked parameter vector theta, so that [A b](theta) = S_0 + sum_s
+!> theta_s S_s.  This is exact for DPP expressions, in which every product has a
+!> parameter-free factor.
 module cvf_linop
 use cvf_kinds, only: dp, raise_error, cvf_value_error, cvf_type_error, cvf_not_implemented
 use cvf_sparse, only: csc_matrix, csc_from_triplets, csc_nnz, csc_to_dense, csc_from_dense
@@ -17,7 +25,8 @@ implicit none
 private
 
 public :: var_map, build_var_map, affine_coeffs, quad_coeffs, csc_matmul, csc_add, &
-   csc_scale, csc_select_cols, csc_get_triplets, upper_tri_to_full, csc_kron_eye
+   csc_scale, csc_select_cols, csc_get_triplets, upper_tri_to_full, csc_kron_eye, &
+   slice_triplets, quad_coeffs_param, strip_add
 
 !> offsets of the variables (and, for quadratic objectives, of the quadratic terms) in x
 type :: var_map
@@ -25,7 +34,16 @@ type :: var_map
    integer :: ncol = 0                 !< columns besides the constant: nx (+ quad dummies)
    integer, allocatable :: off(:)      !< off(node id): 0-based offset, -1 if not in x
    integer, allocatable :: vars(:)     !< variable node ids in order
+   integer :: np = 0                   !< length of the parameter vector theta (0: evaluate)
+   integer, allocatable :: poff(:)     !< poff(node id): 0-based offset of a parameter in theta
 end type var_map
+
+!> growable (row, column, slice, value) list: coefficients of the parameter slices
+type :: slice_triplets
+   integer :: n = 0
+   integer, allocatable :: r(:), c(:), s(:)
+   real(kind=dp), allocatable :: v(:)
+end type slice_triplets
 
 !> growable triplet list
 type :: triplets
@@ -93,6 +111,39 @@ do j = 1, a%n
    end do
 end do
 end subroutine csc_get_triplets
+
+!> append (i, j, slice sl, v) to a slice triplet list
+subroutine strip_add(t, i, j, sl, v)
+type(slice_triplets), intent(inout) :: t
+integer, intent(in) :: i, j, sl
+real(kind=dp), intent(in) :: v
+integer, allocatable :: ti(:)
+real(kind=dp), allocatable :: tv(:)
+integer :: cap
+if (.not. allocated(t%r)) then
+   allocate (t%r(64), t%c(64), t%s(64), t%v(64))
+end if
+if (t%n == size(t%r)) then
+   cap = 2*t%n
+   allocate (ti(cap))
+   ti(1:t%n) = t%r(1:t%n)
+   call move_alloc(ti, t%r)
+   allocate (ti(cap))
+   ti(1:t%n) = t%c(1:t%n)
+   call move_alloc(ti, t%c)
+   allocate (ti(cap))
+   ti(1:t%n) = t%s(1:t%n)
+   call move_alloc(ti, t%s)
+   allocate (tv(cap))
+   tv(1:t%n) = t%v(1:t%n)
+   call move_alloc(tv, t%v)
+end if
+t%n = t%n + 1
+t%r(t%n) = i
+t%c(t%n) = j
+t%s(t%n) = sl
+t%v(t%n) = v
+end subroutine strip_add
 
 !> sparse product a*b
 function csc_matmul(a, b) result(c)
@@ -297,13 +348,30 @@ else
 end if
 end subroutine const_triplets
 
+!> triplets of the constant operand id, or of cval when present
+subroutine data_triplets(id, r, c, v, m, n, cval)
+integer, intent(in) :: id
+integer, allocatable, intent(out) :: r(:), c(:)
+real(kind=dp), allocatable, intent(out) :: v(:)
+integer, intent(out) :: m, n
+real(kind=dp), intent(in), optional :: cval(:, :)
+if (present(cval)) then
+   m = size(cval, 1)
+   n = size(cval, 2)
+   call csc_get_triplets(csc_from_dense(cval), r, c, v)
+else
+   call const_triplets(id, r, c, v, m, n)
+end if
+end subroutine data_triplets
+
 ! ================================ variable map ===========================================
 
 !> offsets of the variables in vars (in order, each of size leaf_size) and, if quad present,
 !> of the quadratic terms quad (after the variables)
-function build_var_map(vars, quad) result(vm)
+!> and, if params present, the offsets of the parameters in theta (kept symbolic)
+function build_var_map(vars, quad, params) result(vm)
 integer, intent(in) :: vars(:)
-integer, intent(in), optional :: quad(:)
+integer, intent(in), optional :: quad(:), params(:)
 type(var_map) :: vm
 integer :: i, off
 allocate (vm%off(npool))
@@ -322,24 +390,35 @@ if (present(quad)) then
    end do
 end if
 vm%ncol = off
+allocate (vm%poff(npool))
+vm%poff = -1
+vm%np = 0
+if (present(params)) then
+   do i = 1, size(params)
+      vm%poff(params(i)) = vm%np
+      vm%np = vm%np + pool(params(i))%rows*pool(params(i))%cols
+   end do
+end if
 end function build_var_map
 
 ! ================================ affine coefficients ====================================
 
-!> the (size(e) x (ncol + 1)) matrix [A b] with vec(e) = A x + b
+!> the (size(e) x (ncol + 1)) matrix [A b] with vec(e) = A x + b; with symbolic parameters
+!> (vm%np > 0) the (np + 1) slices of it side by side (see the module header)
 recursive function affine_coeffs(id, vm) result(a)
 integer, intent(in) :: id
 type(var_map), intent(in) :: vm
 type(csc_matrix) :: a
-type(csc_matrix) :: l, ai
+type(csc_matrix) :: l, ai, dc, xc
 type(triplets) :: t
-integer :: k, i, m, ncol, na, off, sz
-integer, allocatable :: arg(:)
-real(kind=dp), allocatable :: d(:)
-logical :: first
+integer :: k, i, m, ncp, wid, na, off, jd, s, j, nsl, md, nd
+integer, allocatable :: arg(:), r(:), c(:), cnt(:), start(:), ord(:), rr(:), cc(:)
+real(kind=dp), allocatable :: d(:), v(:), cval(:, :), vv(:)
+logical :: first, c1, c2
 k = pool(id)%kind
 m = pool(id)%rows*pool(id)%cols
-ncol = vm%ncol + 1
+ncp = vm%ncol + 1
+wid = ncp*(vm%np + 1)
 select case (k)
 case (k_variable)
    if (id > size(vm%off)) call raise_error(cvf_value_error, 'variable not in the problem')
@@ -347,12 +426,12 @@ case (k_variable)
    if (off < 0) call raise_error(cvf_value_error, 'variable not in the problem')
    if (has_dim_reducing_attr(id)) then
       l = upper_tri_to_full(pool(id)%rows)
-      call shift_cols(l, off, ncol, a)
+      call shift_cols(l, off, wid, a)
    else
       do i = 1, m
          call trip_add(t, i, off + i, 1.0_dp)
       end do
-      a = trip_csc(t, m, ncol)
+      a = trip_csc(t, m, wid)
    end if
    return
 case (k_quad_symbolic)
@@ -363,32 +442,105 @@ case (k_quad_symbolic)
    do i = 1, m
       call trip_add(t, i, off + i, 1.0_dp)
    end do
-   a = trip_csc(t, m, ncol)
+   a = trip_csc(t, m, wid)
    return
+case (k_parameter)
+   if (vm%np > 0) then
+      off = -1
+      if (id <= size(vm%poff)) off = vm%poff(id)
+      if (off < 0) call raise_error(cvf_value_error, 'parameter not in the problem')
+      do i = 1, m
+         call trip_add(t, i, (off + i)*ncp + ncp, 1.0_dp)
+      end do
+      a = trip_csc(t, m, wid)
+      return
+   end if
 end select
 if (k <= k_constant .or. is_constant_id(id)) then
-   d = vecf(evaluate(id))
-   do i = 1, m
-      call trip_add(t, i, ncol, d(i))
-   end do
-   a = trip_csc(t, m, ncol)
-   return
+   if (vm%np == 0 .or. .not. has_param_id(id)) then
+      d = vecf(evaluate(id))
+      do i = 1, m
+         call trip_add(t, i, ncp, d(i))
+      end do
+      a = trip_csc(t, m, wid)
+      return
+   end if
 end if
 if (k >= k_first_atom) call raise_error(cvf_type_error, 'atom '//kind_name(k)// &
    ' must be canonicalized before coefficient extraction')
 arg = pool(id)%args
 na = size(arg)
+if (na == 2 .and. (k == k_multiply .or. k == k_matmul .or. k == k_kron .or. &
+   k == k_conv .or. k == k_div)) then
+   ! the constant (data) operand jd enters through L
+   c1 = is_constant_id(arg(1))
+   c2 = is_constant_id(arg(2))
+   if (c1 .and. c2) then
+      ! both without variables (some parameter inside): the data operand is the
+      ! parameter-free one
+      jd = 2
+      if (.not. has_param_id(arg(1))) jd = 1
+      if (k == k_div) jd = 2
+   else if (c1) then
+      jd = 1
+   else if (c2) then
+      jd = 2
+   else
+      call raise_error(cvf_type_error, 'product of two non-constant expressions is not affine')
+   end if
+   if (k == k_div .and. jd /= 2) call raise_error(cvf_type_error, &
+      'division by a non-constant expression is not affine')
+   i = 3 - jd
+   if (vm%np == 0 .or. .not. has_param_id(arg(jd))) then
+      a = csc_matmul(arg_map(id, i), affine_coeffs(arg(i), vm))
+      return
+   end if
+   ! parametrized data operand D: L(theta) = L(D_0) + sum_s theta_s L(D_s); the other
+   ! factor must be parameter-free (DPP)
+   if (k == k_div) call raise_error(cvf_type_error, &
+      'problem is not DPP: parameter in a denominator')
+   if (has_param_id(arg(i))) call raise_error(cvf_type_error, &
+      'problem is not DPP: product of two parametrized expressions')
+   dc = affine_coeffs(arg(jd), vm)
+   xc = affine_coeffs(arg(i), vm)
+   md = pool(arg(jd))%rows
+   nd = pool(arg(jd))%cols
+   call csc_get_triplets(dc, r, c, v)
+   nsl = vm%np + 1
+   allocate (cnt(0:nsl), start(0:nsl), ord(size(r)))
+   cnt = 0
+   do j = 1, size(r)
+      s = (c(j) - 1)/ncp
+      cnt(s) = cnt(s) + 1
+   end do
+   start(0) = 1
+   do s = 1, nsl
+      start(s) = start(s - 1) + cnt(s - 1)
+   end do
+   cnt(0:nsl - 1) = start(0:nsl - 1)
+   do j = 1, size(r)
+      s = (c(j) - 1)/ncp
+      ord(cnt(s)) = j
+      cnt(s) = cnt(s) + 1
+   end do
+   allocate (cval(md, nd))
+   do s = 0, nsl - 1
+      if (start(s + 1) == start(s)) cycle
+      cval = 0.0_dp
+      do j = start(s), start(s + 1) - 1
+         cval(mod(r(ord(j)) - 1, md) + 1, (r(ord(j)) - 1)/md + 1) = v(ord(j))
+      end do
+      ai = csc_matmul(arg_map(id, i, cval), xc)
+      call csc_get_triplets(ai, rr, cc, vv)
+      do j = 1, size(rr)
+         call trip_add(t, rr(j), cc(j) + s*ncp, vv(j))
+      end do
+   end do
+   a = trip_csc(t, m, wid)
+   return
+end if
 first = .true.
 do i = 1, na
-   if (na == 2 .and. (k == k_multiply .or. k == k_matmul .or. k == k_kron .or. &
-      k == k_conv .or. k == k_div)) then
-      ! the constant operand enters through L
-      if (is_constant_id(arg(i))) cycle
-      if (.not. is_constant_id(arg(3 - i))) call raise_error(cvf_type_error, &
-         'product of two non-constant expressions is not affine')
-      if (k == k_div .and. i == 2) call raise_error(cvf_type_error, &
-         'division by a non-constant expression is not affine')
-   end if
    l = arg_map(id, i)
    ai = csc_matmul(l, affine_coeffs(arg(i), vm))
    if (first) then
@@ -398,10 +550,7 @@ do i = 1, na
       a = csc_add(a, ai)
    end if
 end do
-if (first) then
-   sz = 0
-   a = trip_csc(t, m, ncol)
-end if
+if (first) a = trip_csc(t, m, wid)
 end function affine_coeffs
 
 !> place the columns of l at offset off in an (l%m x ncol) matrix
@@ -416,8 +565,10 @@ a = csc_from_triplets(l%m, ncol, r, c + off, v)
 end subroutine shift_cols
 
 !> L_i: vec(node) = sum_i L_i vec(arg_i) for the affine node id
-function arg_map(id, i) result(l)
+!> (cval: value of the constant operand of a product, instead of its current value)
+function arg_map(id, i, cval) result(l)
 integer, intent(in) :: id, i
+real(kind=dp), intent(in), optional :: cval(:, :)
 type(csc_matrix) :: l
 type(triplets) :: t
 integer :: k, m, n, ma, na, mo, j, p, q, r, c, off, kk, ii, jj, cm, cn
@@ -447,7 +598,11 @@ case (k_neg)
       call trip_add(t, j, j, -1.0_dp)
    end do
 case (k_multiply, k_div)
-   cv = evaluate(arg(3 - i))
+   if (present(cval)) then
+      cv = cval
+   else
+      cv = evaluate(arg(3 - i))
+   end if
    d = vecf(cv)
    if (k == k_div) d = 1.0_dp/d
    if (size(d) == 1) then
@@ -464,7 +619,7 @@ case (k_multiply, k_div)
       end do
    end if
 case (k_matmul)
-   call const_triplets(arg(3 - i), ri, ci, vi, cm, cn)
+   call data_triplets(arg(3 - i), ri, ci, vi, cm, cn, cval)
    if (i == 2) then
       ! C (m x k) @ X (k x n): kron(I_n, C)
       do c = 1, n
@@ -567,7 +722,7 @@ case (k_upper_tri)
       end do
    end do
 case (k_kron)
-   call const_triplets(arg(3 - i), ri, ci, vi, cm, cn)
+   call data_triplets(arg(3 - i), ri, ci, vi, cm, cn, cval)
    if (i == 2) then
       ! kron(C, X): out((ii-1)*ma + r, (jj-1)*na + c) = C(ii, jj) X(r, c)
       do j = 1, size(ri)
@@ -592,7 +747,11 @@ case (k_kron)
       end do
    end if
 case (k_conv)
-   d = vecf(evaluate(arg(3 - i)))
+   if (present(cval)) then
+      d = vecf(cval)
+   else
+      d = vecf(evaluate(arg(3 - i)))
+   end if
    do jj = 1, ma*na
       do ii = 1, size(d)
          if (d(ii) /= 0.0_dp) call trip_add(t, ii + jj - 1, jj, d(ii))
@@ -677,5 +836,67 @@ end do
 p = trip_csc(t, vm%nx, vm%nx)
 if (allocated(pd)) deallocate (pd)
 end subroutine quad_coeffs
+
+!> coefficients of a scalar quadratic objective with symbolic parameters params (theta):
+!> obj = 1/2 x' P(theta) x + q(theta)' x + d(theta).  Each list holds (row, col, slice, value)
+!> with slice 0 the constant part: pt the entries of P, qt those of q (row 1, col = index)
+!> and dt the offset (row 1, col 1).
+subroutine quad_coeffs_param(id, vars, params, pt, qt, dt)
+integer, intent(in) :: id
+integer, intent(in) :: vars(:), params(:)
+type(slice_triplets), intent(out) :: pt, qt, dt
+type(var_map) :: vm
+integer, allocatable :: quads(:), r(:), c(:), owner(:), pr(:), pc(:)
+real(kind=dp), allocatable :: v(:), pv(:)
+logical, allocatable :: seen(:)
+type(csc_matrix) :: a
+integer :: nq, j, k, x, ox, ncp, s, col, li, oq, sz
+allocate (seen(npool))
+seen = .false.
+nq = 0
+call collect_leaves(id, k_quad_symbolic, quads, nq, seen)
+if (nq == 0) allocate (quads(0))
+vm = build_var_map(vars, quads(1:nq), params)
+a = affine_coeffs(id, vm)
+if (a%m /= 1) call raise_error(cvf_value_error, 'objective must be scalar')
+ncp = vm%ncol + 1
+allocate (owner(vm%ncol))
+owner = 0
+do j = 1, nq
+   oq = vm%off(quads(j))
+   sz = pool(quads(j))%rows*pool(quads(j))%cols
+   owner(oq + 1:oq + sz) = j
+   x = pool(quads(j))%args(1)
+   if (pool(x)%kind /= k_variable .or. has_dim_reducing_attr(x)) &
+      call raise_error(cvf_type_error, 'quadratic term of a non-variable')
+   if (vm%off(x) < 0) call raise_error(cvf_value_error, &
+      'variable of a quadratic term not in x')
+end do
+call csc_get_triplets(a, r, c, v)
+do k = 1, size(r)
+   s = (c(k) - 1)/ncp
+   col = mod(c(k) - 1, ncp) + 1
+   if (col <= vm%nx) then
+      call strip_add(qt, 1, col, s, v(k))
+   else if (col == ncp) then
+      call strip_add(dt, 1, 1, s, v(k))
+   else
+      j = owner(col)
+      li = col - vm%off(quads(j))
+      ox = vm%off(pool(quads(j))%args(1))
+      call csc_get_triplets(pool(quads(j))%sdata, pr, pc, pv)
+      if (pool(quads(j))%ipar(1) == 0) then
+         do x = 1, size(pr)
+            call strip_add(pt, ox + pr(x), ox + pc(x), s, 2.0_dp*v(k)*pv(x))
+         end do
+      else
+         do x = 1, size(pr)
+            if (pr(x) == li .and. pc(x) == li) &
+               call strip_add(pt, ox + li, ox + li, s, 2.0_dp*v(k)*pv(x))
+         end do
+      end if
+   end if
+end do
+end subroutine quad_coeffs_param
 
 end module cvf_linop
