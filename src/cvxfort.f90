@@ -1,0 +1,14 @@
+!> cvxfort: convex optimization modeling in modern Fortran, a translation of cvxpy
+!> (https://github.com/cvxpy/cvxpy). Using this module gives access to the public API.
+module cvxfort
+use cvf_kinds, only: dp
+use cvf_sparse, only: csc_matrix
+use cvf_clarabel_types, only: clarabel_settings
+use cvf_expression
+use cvf_atoms_affine
+use cvf_atoms_quad
+use cvf_constraint
+use cvf_problem
+implicit none
+public
+end module cvxfort
