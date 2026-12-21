@@ -17,6 +17,15 @@
 !> Canonicalizers of nonlinear atoms are registered with register_canon (see
 !> doc/adding_atoms.md): canon(id, args, out, cons) receives the node and its canonicalized
 !> arguments and returns an affine (or SymbolicQuadForm) expression and new constraints.
+!>
+!> Parameters (cvxpy's DPP path: ParamConeProg of dcp2cone/cone_matrix_stuffing.py and
+!> apply_parameters): with dpp = .true. the problem is canonicalized once with the parameters
+!> kept symbolic (constant subtrees containing parameters are canonicalized too, as cvxpy's
+!> canonicalize_params), and the data P, q, offset, A, b are stored as affine functions of the
+!> stacked parameter vector theta (param_tensor: value(idx) += v * theta(slice), slice 0 the
+!> constant part).  apply_parameters re-evaluates the data for the current parameter values
+!> without canonicalizing again.  Without dpp the parameters are evaluated (cvxpy's
+!> EvalParams) and the tensors have only slice 0.
 module cvf_canon
 use cvf_kinds, only: dp, nan, raise_error, cvf_value_error, cvf_type_error, &
    cvf_not_implemented, pos_inf, neg_inf
@@ -31,7 +40,7 @@ implicit none
 private
 
 public :: canon_fn, register_canon, problem_data, build_problem_data, recover_values, &
-   recover_duals, clear_values
+   recover_duals, clear_values, apply_parameters, num_canonicalizations, param_tensor
 
 abstract interface
    !> canonicalize node id with canonicalized arguments args: out (affine, or with
@@ -51,6 +60,14 @@ type :: canon_entry
 end type canon_entry
 
 type(canon_entry), allocatable, save :: canon_table(:)
+logical, save :: canon_params = .false.   !< canonicalize constant subtrees with parameters
+integer, save :: ncanon = 0               !< number of canonicalizations (build_problem_data)
+
+!> an affine function of theta: out(idx(k)) += v(k) * theta(sl(k)), theta(0) = 1
+type :: param_tensor
+   integer, allocatable :: idx(:), sl(:)
+   real(kind=dp), allocatable :: v(:)
+end type param_tensor
 
 !> the stuffed conic problem (cvxpy's get_problem_data(solver=CLARABEL) data) and the data
 !> needed to recover the solution
@@ -72,6 +89,11 @@ type, public :: problem_data
    integer, allocatable :: final_row(:)      !< their first row (0-based)
    integer, allocatable :: user_cons(:)      !< the problem's constraints
    integer, allocatable :: user_final(:)     !< index in final_cons of each of them
+   ! parametrized data (DPP): the data as affine functions of the parameter values
+   logical :: parametrized = .false.         !< parameters kept symbolic (DPP)
+   integer, allocatable :: param_ids(:)      !< parameter nodes, in the order of theta
+   integer :: nparam = 0                     !< length of theta
+   type(param_tensor) :: ta, tb, tq, tp, td  !< A%nzval, b, q, P%nzval, offset
 end type problem_data
 
 contains
@@ -127,9 +149,18 @@ type(expr), allocatable :: ea(:)
 type(expr) :: o
 type(constraint), allocatable :: c(:)
 k = pool(id)%kind
-if (k <= k_constant .or. is_constant_id(id)) then
+if (k <= k_constant) then
    out = id
    return
+end if
+if (is_constant_id(id)) then
+   if (.not. canon_params) then
+      out = id
+      return
+   else if (.not. has_param_id(id)) then
+      out = id
+      return
+   end if
 end if
 slot = merge(1, 0, affine_above)
 if (id <= size(cache, 1)) then
@@ -218,15 +249,27 @@ end subroutine no_canon
 
 ! ================================ the chain ==============================================
 
+!> number of canonicalizations done so far (build_problem_data calls): a re-solve of a DPP
+!> problem after a parameter change does not canonicalize again
+integer function num_canonicalizations()
+num_canonicalizations = ncanon
+end function num_canonicalizations
+
 !> build the Clarabel data of the problem: minimize (sense = 1) or maximize (sense = -1)
-!> objective obj subject to the constraints cons
-subroutine build_problem_data(obj, sense, cons, data, stat, errmsg)
+!> objective obj subject to the constraints cons.  dpp: keep the parameters symbolic
+!> (the problem must be DPP), the data are then evaluated for the current parameter values
+!> and can be updated with apply_parameters.  allow_integer: accept boolean and integer
+!> variables (their relaxation, for branch and bound).
+subroutine build_problem_data(obj, sense, cons, data, stat, errmsg, dpp, allow_integer)
 type(expr), intent(in) :: obj
 integer, intent(in) :: sense
 type(constraint), intent(in) :: cons(:)
 type(problem_data), intent(out) :: data
 integer, intent(out), optional :: stat
 character(len=:), allocatable, intent(out), optional :: errmsg
+logical, intent(in), optional :: dpp, allow_integer
+logical :: use_dpp, allow_int
+integer :: np
 integer, allocatable :: cache(:, :), c1(:), c2(:), user_c1(:), vars(:), fin(:), lowered(:)
 integer, allocatable :: order(:), pos(:)
 logical, allocatable :: seen(:)
@@ -245,15 +288,23 @@ if (.not. problem_is_dcp(obj, sense, cons)) then
    call raise_error(cvf_type_error, 'Problem does not follow DCP rules.', stat, errmsg)
    return
 end if
-do i = 1, size(cons)
-   do j = 1, size(cpool(cons(i)%id)%args)
-      call check_no_integer(cpool(cons(i)%id)%args(j), stat, errmsg)
+use_dpp = .false.
+if (present(dpp)) use_dpp = dpp
+allow_int = .false.
+if (present(allow_integer)) allow_int = allow_integer
+if (.not. allow_int) then
+   do i = 1, size(cons)
+      do j = 1, size(cpool(cons(i)%id)%args)
+         call check_no_integer(cpool(cons(i)%id)%args(j), stat, errmsg)
+      end do
    end do
-end do
-call check_no_integer(obj%id, stat, errmsg)
-if (present(stat)) then
-   if (stat /= 0) return
+   call check_no_integer(obj%id, stat, errmsg)
+   if (present(stat)) then
+      if (stat /= 0) return
+   end if
 end if
+ncanon = ncanon + 1
+canon_params = use_dpp
 
 ! FlipObjective
 o = obj
@@ -272,6 +323,7 @@ do i = 1, size(cons)
    call push(c1, n1, id)
    user_c1(i) = n1
 end do
+canon_params = .false.
 
 ! CvxAttr2Constr: attribute constraints for the variables in order, placed first
 allocate (seen(npool))
@@ -334,8 +386,127 @@ do i = 1, size(cons)
    data%user_final(i) = pos(nattr + user_c1(i))
 end do
 
+! parameters of the canonical problem (the order of theta)
+data%parametrized = use_dpp
+np = 0
+if (use_dpp) then
+   deallocate (seen)
+   allocate (seen(npool))
+   seen = .false.
+   call collect_leaves(obj_c, k_parameter, vars, np, seen)
+   do i = 1, nf
+      do j = 1, size(cpool(fin(i))%args)
+         call collect_leaves(cpool(fin(i))%args(j), k_parameter, vars, np, seen)
+      end do
+   end do
+end if
+if (np == 0) then
+   allocate (data%param_ids(0))
+else
+   data%param_ids = vars(1:np)
+end if
+data%nparam = sum([(pool(data%param_ids(i))%rows*pool(data%param_ids(i))%cols, &
+   i=1, size(data%param_ids))])
+
 call stuff(obj_c, quad_obj, data)
+call apply_parameters(data, stat, errmsg)
 end subroutine build_problem_data
+
+!> evaluate the data (A, b, q, P, offset) of a problem built by build_problem_data for the
+!> current values of its parameters (cvxpy's ParamConeProg.apply_parameters)
+subroutine apply_parameters(data, stat, errmsg)
+type(problem_data), intent(inout) :: data
+integer, intent(out), optional :: stat
+character(len=:), allocatable, intent(out), optional :: errmsg
+real(kind=dp), allocatable :: theta(:), d(:)
+integer :: i, off, id, sz
+if (present(stat)) stat = 0
+allocate (theta(0:data%nparam))
+theta(0) = 1.0_dp
+off = 0
+do i = 1, size(data%param_ids)
+   id = data%param_ids(i)
+   sz = pool(id)%rows*pool(id)%cols
+   if (.not. allocated(pool(id)%data)) then
+      call raise_error(cvf_value_error, "A Parameter (whose name is '"//pool(id)%name// &
+         "') does not have a value associated with it.", stat, errmsg)
+      return
+   end if
+   theta(off + 1:off + sz) = vecf(pool(id)%data)
+   off = off + sz
+end do
+call eval_tensor(data%ta, theta, data%a%nzval)
+call eval_tensor(data%tb, theta, data%b)
+call eval_tensor(data%tq, theta, data%q)
+call eval_tensor(data%tp, theta, data%p%nzval)
+allocate (d(1))
+call eval_tensor(data%td, theta, d)
+data%offset = d(1)
+end subroutine apply_parameters
+
+subroutine eval_tensor(t, theta, out)
+type(param_tensor), intent(in) :: t
+real(kind=dp), intent(in) :: theta(0:)
+real(kind=dp), intent(inout) :: out(:)
+integer :: k
+out = 0.0_dp
+do k = 1, size(t%idx)
+   out(t%idx(k)) = out(t%idx(k)) + t%v(k)*theta(t%sl(k))
+end do
+end subroutine eval_tensor
+
+!> a vector tensor (idx = row or column of the slice triplets)
+function vec_tensor(st, use_col) result(t)
+type(slice_triplets), intent(in) :: st
+logical, intent(in) :: use_col
+type(param_tensor) :: t
+if (st%n == 0) then
+   allocate (t%idx(0), t%sl(0), t%v(0))
+   return
+end if
+if (use_col) then
+   t%idx = st%c(1:st%n)
+else
+   t%idx = st%r(1:st%n)
+end if
+t%sl = st%s(1:st%n)
+t%v = st%v(1:st%n)
+end function vec_tensor
+
+!> the sparsity pattern (m x n, union over the slices) and the tensor of its nonzeros
+subroutine matrix_tensor(st, m, n, a, t)
+type(slice_triplets), intent(in) :: st
+integer, intent(in) :: m, n
+type(csc_matrix), intent(out) :: a
+type(param_tensor), intent(out) :: t
+integer :: k, lo, hi, mid, r
+real(kind=dp), allocatable :: ones(:)
+allocate (ones(st%n))
+ones = 1.0_dp
+if (st%n == 0) then
+   a = csc_from_triplets(m, n, [integer ::], [integer ::], [real(kind=dp) ::])
+   allocate (t%idx(0), t%sl(0), t%v(0))
+   return
+end if
+a = csc_from_triplets(m, n, st%r(1:st%n), st%c(1:st%n), ones)
+allocate (t%idx(st%n))
+t%sl = st%s(1:st%n)
+t%v = st%v(1:st%n)
+do k = 1, st%n
+   r = st%r(k)
+   lo = a%colptr(st%c(k))
+   hi = a%colptr(st%c(k) + 1) - 1
+   do while (lo < hi)
+      mid = (lo + hi)/2
+      if (a%rowval(mid) < r) then
+         lo = mid + 1
+      else
+         hi = mid
+      end if
+   end do
+   t%idx(k) = lo
+end do
+end subroutine matrix_tensor
 
 !> problem DCP: convex objective for minimize, concave for maximize, DCP constraints
 logical function problem_is_dcp(obj, sense, cons)
@@ -639,50 +810,53 @@ call csc_get_triplets(b, r2, c2, v2)
 c = csc_from_triplets(a%m + b%m, a%n, [r1, r2 + a%m], [c1, c2], [v1, v2])
 end function stack2
 
-!> objective and constraint data (ConeMatrixStuffing + ConicSolver.apply)
+!> objective and constraint data (ConeMatrixStuffing + ConicSolver.apply), as tensors in
+!> the parameters (data%param_ids) when the problem is parametrized
 subroutine stuff(obj_c, quad_obj, data)
 integer, intent(in) :: obj_c
 logical, intent(in) :: quad_obj
 type(problem_data), intent(inout) :: data
 type(var_map) :: vm
 type(csc_matrix) :: g
-real(kind=dp), allocatable :: row(:, :), bb(:)
-integer, allocatable :: tr(:), tc(:), r(:), c(:)
-real(kind=dp), allocatable :: tv(:), v(:)
-integer :: nx, i, k, m, nf, cid, kind, nc, ncone, j, nz
+type(slice_triplets) :: at, bt, qt, dt, pt
+integer, allocatable :: r(:), c(:)
+real(kind=dp), allocatable :: v(:)
+integer :: nx, i, k, m, nf, cid, kind, nc, ncone, j, ncp, sl, col
 real(kind=dp) :: sgn
 type(csc_matrix), allocatable :: gs(:)
 type(cone_spec), allocatable :: cones(:)
-vm = build_var_map(data%var_ids)
+vm = build_var_map(data%var_ids, params=data%param_ids)
 nx = vm%nx
+ncp = nx + 1
 allocate (data%var_off(size(data%var_ids)))
 do i = 1, size(data%var_ids)
    data%var_off(i) = vm%off(data%var_ids(i))
 end do
 ! objective
 if (quad_obj) then
-   call quad_coeffs(obj_c, data%var_ids, data%p, data%q, data%offset)
+   call quad_coeffs_param(obj_c, data%var_ids, data%param_ids, pt, qt, dt)
 else
    g = affine_coeffs(obj_c, vm)
-   row = csc_to_dense(g)
-   data%q = row(1, 1:nx)
-   data%offset = row(1, nx + 1)
-   data%p = csc_from_triplets(nx, nx, [integer ::], [integer ::], [real(kind=dp) ::])
+   call csc_get_triplets(g, r, c, v)
+   do k = 1, size(r)
+      sl = (c(k) - 1)/ncp
+      col = mod(c(k) - 1, ncp) + 1
+      if (col == ncp) then
+         call strip_add(dt, 1, 1, sl, v(k))
+      else
+         call strip_add(qt, 1, col, sl, v(k))
+      end if
+   end do
 end if
 ! constraints
 nf = size(data%final_cons)
 allocate (data%final_row(nf), gs(nf))
 m = 0
-nz = 0
 do i = 1, nf
    gs(i) = cone_coeffs(data%final_cons(i), vm)
    data%final_row(i) = m
    m = m + gs(i)%m
-   nz = nz + csc_nnz(gs(i))
 end do
-allocate (tr(nz), tc(nz), tv(nz), bb(m))
-bb = 0.0_dp
-nz = 0
 allocate (data%dims_soc(0), data%dims_psd(0), data%dims_p3d(0))
 do i = 1, nf
    cid = data%final_cons(i)
@@ -691,13 +865,12 @@ do i = 1, nf
    sgn = -1.0_dp
    if (kind == c_zero) sgn = 1.0_dp
    do k = 1, size(r)
-      if (c(k) == nx + 1) then
-         bb(data%final_row(i) + r(k)) = bb(data%final_row(i) + r(k)) - sgn*v(k)
+      sl = (c(k) - 1)/ncp
+      col = mod(c(k) - 1, ncp) + 1
+      if (col == ncp) then
+         call strip_add(bt, data%final_row(i) + r(k), 1, sl, -sgn*v(k))
       else
-         nz = nz + 1
-         tr(nz) = data%final_row(i) + r(k)
-         tc(nz) = c(k)
-         tv(nz) = sgn*v(k)
+         call strip_add(at, data%final_row(i) + r(k), col, sl, sgn*v(k))
       end if
    end do
    select case (kind)
@@ -716,8 +889,14 @@ do i = 1, nf
       data%dims_p3d = [data%dims_p3d, cpool(cid)%alpha]
    end select
 end do
-data%a = csc_from_triplets(m, nx, tr(1:nz), tc(1:nz), tv(1:nz))
-data%b = bb
+call matrix_tensor(at, m, nx, data%a, data%ta)
+call matrix_tensor(pt, nx, nx, data%p, data%tp)
+data%tb = vec_tensor(bt, .false.)
+data%tq = vec_tensor(qt, .true.)
+data%td = vec_tensor(dt, .false.)
+allocate (data%b(m), data%q(nx))
+data%b = 0.0_dp
+data%q = 0.0_dp
 ! cones in Clarabel order (cvxpy's dims_to_solver_cones)
 ncone = 0
 allocate (cones(2 + size(data%dims_soc) + size(data%dims_psd) + data%dims_exp + &

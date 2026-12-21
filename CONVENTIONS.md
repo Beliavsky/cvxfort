@@ -16,7 +16,9 @@ the source, and note any behaviour that differs from the installed 1.9 used for 
 - Existing modules: `cvf_kinds` (dp, nan, raise_error, error codes), `cvf_linalg` (dense
   Cholesky/LU/eigh/pinv), `cvf_sparse` (csc_matrix and operations), `cvf_amd`, `cvf_qdldl`,
   `cvf_clarabel*` (conic solver: `clarabel_solve(p, q, a, b, cones, solution, settings)`,
-  cones zero/nonneg/soc/exp/pow/genpow/psd_triangle; settings%verbose defaults to .true.).
+  cones zero/nonneg/soc/exp/pow/genpow/psd_triangle; settings%verbose defaults to .true.),
+  `cvf_branch_and_bound` (mixed-integer problems over Clarabel relaxations, called by
+  `problem%solve`). DPP: see doc/adding_atoms.md section 4.
 
 ## Style
 

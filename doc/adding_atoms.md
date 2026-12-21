@@ -94,7 +94,25 @@ For a new *affine* atom, either
   constructor in `cvf_atoms_affine`, and its matrices L_i (vec(out) = sum_i L_i vec(arg_i)) in
   `arg_map` of `cvf_linop`.
 
-## 4. Tests
+## 4. Parameters and DPP
+
+A DPP problem is canonicalized once with its parameters kept symbolic, and later solves only
+re-apply the parameter-to-data map (`cvf_canon`'s `apply_parameters`). DPP checks run the
+ordinary DCP rules inside a DPP scope (`set_dpp_scope`, `dpp_scope_active()`), in which
+`is_constant_id` is `.false.` for parameters. So:
+
+* If the atom needs an argument to be constant (cvxpy's `self.args[i].is_constant()` in
+  `is_atom_convex`), test it with `is_constant_id` inside `atom_convex`/`atom_concave`, not
+  only in the constructor; a parameter there then makes the problem non-DPP, as in cvxpy
+  (see `qf_convex` in `cvf_atoms_quad`).
+* Translate cvxpy's explicit DPP branches (`if u.scopes.dpp_scope_active(): ...`) with
+  `dpp_scope_active()`, `is_param_free_id` and `is_param_affine_id` (see `qol_convex`).
+* A canonicalizer may read the value of an argument (`value(args(i))`) only if the DPP rules
+  guarantee that argument is parameter-free; otherwise the cached data would hold that value.
+* In DPP problems constant subtrees that contain parameters are canonicalized too (cvxpy's
+  `canonicalize_params`), so a canonicalizer may receive parameter-affine arguments.
+
+## 5. Tests
 
 Add the atom to a problem in `tools/ref_core.py` (or a new `tools/ref_<area>.py`) to compare the
 stuffed data (`A`, `b`, `q`, `P`, cones) and the solution with cvxpy solving with CLARABEL.

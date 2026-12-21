@@ -80,6 +80,9 @@ type, public :: node_t
    real(kind=dp), allocatable :: lb(:, :), ub(:, :) !< bounds, 1 x 1 (scalar) or full shape
    ! caches of the DCP analysis (-1: not computed)
    integer :: c_const = -1, c_cvx = -1, c_ccv = -1, c_sign = -1
+   ! caches of the analysis inside a DPP scope (parameters are not constant) and of
+   ! the presence of parameters
+   integer :: c_const_d = -1, c_cvx_d = -1, c_ccv_d = -1, c_param = -1
 end type node_t
 
 !> handle of an expression
@@ -100,6 +103,7 @@ contains
    procedure :: is_convex => tb_is_convex
    procedure :: is_concave => tb_is_concave
    procedure :: is_dcp => tb_is_dcp
+   procedure :: is_dpp => tb_is_dpp
    procedure :: is_quadratic => tb_is_quadratic
    procedure :: is_nonneg => tb_is_nonneg
    procedure :: is_nonpos => tb_is_nonpos
@@ -146,6 +150,7 @@ integer, public, protected :: npool = 0
 type(atom_rules), allocatable, public, protected :: atom_table(:)
 integer, save :: natoms = 0
 integer, save :: next_leaf_id = 0
+logical, save :: dpp_on = .false.   !< cvxpy's scopes.dpp_scope() is active
 
 public :: new_node, variable, parameter, constant, set_value, value, value_vec, value_scalar, &
    evaluate, register_atom, reset_expressions, node_shape_check, &
@@ -153,7 +158,8 @@ public :: new_node, variable, parameter, constant, set_value, value, value_vec, 
    has_quadratic_term_id, is_nonneg_id, is_nonpos_id, sign_of, is_incr_id, is_decr_id, &
    is_psd_id, is_nsd_id, is_symmetric_id, collect_leaves, leaf_size, has_dim_reducing_attr, &
    kind_name, curvature_name, sign_name, set_leaf_value_internal, constant_data, vecf, &
-   expr_of, nrows, ncols, nsize, is_scalar_id, copy_with_args
+   expr_of, nrows, ncols, nsize, is_scalar_id, copy_with_args, set_dpp_scope, &
+   dpp_scope_active, has_param_id, is_param_affine_id, is_param_free_id, is_dpp_id
 
 interface constant
    module procedure constant_0, constant_1, constant_2, constant_sp
@@ -212,6 +218,10 @@ b%c_const = a%c_const
 b%c_cvx = a%c_cvx
 b%c_ccv = a%c_ccv
 b%c_sign = a%c_sign
+b%c_const_d = a%c_const_d
+b%c_cvx_d = a%c_cvx_d
+b%c_ccv_d = a%c_ccv_d
+b%c_param = a%c_param
 end subroutine move_node
 
 !> create a node and return its id; all inputs are copied before the pool may grow
@@ -563,30 +573,105 @@ end subroutine collect_leaves
 
 ! ================================ DCP analysis ===========================================
 
-!> no variables in the subtree (parameters are constants), cvxpy's is_constant
+!> no variables in the subtree (parameters are constants), cvxpy's is_constant; inside a DPP
+!> scope (set_dpp_scope) parameters are not constant
 recursive logical function is_constant_id(id) result(res)
 integer, intent(in) :: id
-integer :: i
-if (pool(id)%c_const >= 0) then
-   res = pool(id)%c_const == 1
+res = const_core(id, dpp_on)
+end function is_constant_id
+
+recursive logical function const_core(id, dpp) result(res)
+integer, intent(in) :: id
+logical, intent(in) :: dpp
+integer :: i, c
+if (dpp) then
+   c = pool(id)%c_const_d
+else
+   c = pool(id)%c_const
+end if
+if (c >= 0) then
+   res = c == 1
    return
 end if
 select case (pool(id)%kind)
 case (k_variable)
    res = .false.
-case (k_parameter, k_constant)
+case (k_parameter)
+   res = .not. dpp
+case (k_constant)
    res = .true.
 case default
    res = .true.
    do i = 1, size(pool(id)%args)
-      if (.not. is_constant_id(pool(id)%args(i))) then
+      if (.not. const_core(pool(id)%args(i), dpp)) then
          res = .false.
          exit
       end if
    end do
 end select
-pool(id)%c_const = merge(1, 0, res)
-end function is_constant_id
+if (dpp) then
+   pool(id)%c_const_d = merge(1, 0, res)
+else
+   pool(id)%c_const = merge(1, 0, res)
+end if
+end function const_core
+
+!> the subtree contains parameters (cvxpy's expr.parameters() is not empty)
+recursive logical function has_param_id(id) result(res)
+integer, intent(in) :: id
+integer :: i
+if (pool(id)%c_param >= 0) then
+   res = pool(id)%c_param == 1
+   return
+end if
+res = pool(id)%kind == k_parameter
+if (.not. res) then
+   do i = 1, size(pool(id)%args)
+      if (has_param_id(pool(id)%args(i))) then
+         res = .true.
+         exit
+      end if
+   end do
+end if
+pool(id)%c_param = merge(1, 0, res)
+end function has_param_id
+
+!> cvxpy's is_param_free: no parameters in the subtree
+logical function is_param_free_id(id)
+integer, intent(in) :: id
+is_param_free_id = .not. has_param_id(id)
+end function is_param_free_id
+
+!> cvxpy's is_param_affine: no variables, and affine with parameters treated as variables
+recursive logical function is_param_affine_id(id)
+integer, intent(in) :: id
+logical :: prev
+prev = dpp_on
+dpp_on = .true.
+is_param_affine_id = const_core(id, .false.) .and. is_affine_id(id)
+dpp_on = prev
+end function is_param_affine_id
+
+!> enter (active = .true.) or leave cvxpy's DPP scope, in which parameters are treated as
+!> affine non-constant leaves by the curvature analysis
+subroutine set_dpp_scope(active)
+logical, intent(in) :: active
+dpp_on = active
+end subroutine set_dpp_scope
+
+logical function dpp_scope_active()
+dpp_scope_active = dpp_on
+end function dpp_scope_active
+
+!> cvxpy's Expression.is_dpp('dcp'): DCP with the DPP rules
+logical function is_dpp_id(id)
+integer, intent(in) :: id
+logical :: prev
+prev = dpp_on
+dpp_on = .true.
+is_dpp_id = is_dcp_id(id)
+dpp_on = prev
+end function is_dpp_id
 
 logical function is_affine_id(id)
 integer, intent(in) :: id
@@ -603,7 +688,12 @@ end function is_dcp_id
 recursive logical function is_convex_id(id) result(res)
 integer, intent(in) :: id
 integer :: i, a
-if (pool(id)%c_cvx >= 0) then
+if (dpp_on) then
+   if (pool(id)%c_cvx_d >= 0) then
+      res = pool(id)%c_cvx_d == 1
+      return
+   end if
+else if (pool(id)%c_cvx >= 0) then
    res = pool(id)%c_cvx == 1
    return
 end if
@@ -622,13 +712,22 @@ else
       end do
    end if
 end if
-pool(id)%c_cvx = merge(1, 0, res)
+if (dpp_on) then
+   pool(id)%c_cvx_d = merge(1, 0, res)
+else
+   pool(id)%c_cvx = merge(1, 0, res)
+end if
 end function is_convex_id
 
 recursive logical function is_concave_id(id) result(res)
 integer, intent(in) :: id
 integer :: i, a
-if (pool(id)%c_ccv >= 0) then
+if (dpp_on) then
+   if (pool(id)%c_ccv_d >= 0) then
+      res = pool(id)%c_ccv_d == 1
+      return
+   end if
+else if (pool(id)%c_ccv >= 0) then
    res = pool(id)%c_ccv == 1
    return
 end if
@@ -647,7 +746,11 @@ else
       end do
    end if
 end if
-pool(id)%c_ccv = merge(1, 0, res)
+if (dpp_on) then
+   pool(id)%c_ccv_d = merge(1, 0, res)
+else
+   pool(id)%c_ccv = merge(1, 0, res)
+end if
 end function is_concave_id
 
 !> is_atom_convex of the node
@@ -656,7 +759,9 @@ integer, intent(in) :: id
 integer :: k
 k = pool(id)%kind
 select case (k)
-case (k_multiply, k_matmul, k_kron, k_conv)
+case (k_multiply, k_matmul, k_kron)
+   res = product_affine(id)
+case (k_conv)
    res = is_constant_id(pool(id)%args(1)) .or. is_constant_id(pool(id)%args(2))
 case (k_div)
    res = is_constant_id(pool(id)%args(2))
@@ -676,7 +781,9 @@ integer, intent(in) :: id
 integer :: k
 k = pool(id)%kind
 select case (k)
-case (k_multiply, k_matmul, k_kron, k_conv)
+case (k_multiply, k_matmul, k_kron)
+   res = product_affine(id)
+case (k_conv)
    res = is_constant_id(pool(id)%args(1)) .or. is_constant_id(pool(id)%args(2))
 case (k_div)
    res = is_constant_id(pool(id)%args(2))
@@ -690,6 +797,19 @@ case default
    res = .true.
 end select
 end function atom_concave
+
+!> a product is affine if one factor is constant; in a DPP scope also if one factor is
+!> parameter-affine and the other parameter-free (cvxpy's MulExpression.is_atom_convex)
+recursive logical function product_affine(id) result(res)
+integer, intent(in) :: id
+integer :: a1, a2
+a1 = pool(id)%args(1)
+a2 = pool(id)%args(2)
+res = is_constant_id(a1) .or. is_constant_id(a2)
+if (res .or. .not. dpp_on) return
+res = (is_param_affine_id(a1) .and. is_param_free_id(a2)) .or. &
+   (is_param_affine_id(a2) .and. is_param_free_id(a1))
+end function product_affine
 
 !> is the node increasing in argument i
 recursive logical function is_incr_id(id, i) result(res)
@@ -1321,6 +1441,11 @@ logical function tb_is_dcp(self)
 class(expr), intent(in) :: self
 tb_is_dcp = is_dcp_id(self%id)
 end function tb_is_dcp
+
+logical function tb_is_dpp(self)
+class(expr), intent(in) :: self
+tb_is_dpp = is_dpp_id(self%id)
+end function tb_is_dpp
 
 logical function tb_is_quadratic(self)
 class(expr), intent(in) :: self
