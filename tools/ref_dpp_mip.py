@@ -184,15 +184,20 @@ put("ps_x", xs3.value)
 
 # ============================ mixed-integer problems ============================
 def enumerate_best(build, ranges):
-    """minimize over integer vectors in the box: build(z) returns (problem, vars)"""
+    """minimize over integer vectors in the box: build(z) returns (problem, vars); the
+    optimum must be unique (checked against the second best value)"""
     best = None
+    values = []
     for z in itertools.product(*ranges):
         prob, vs = build(np.array(z, dtype=float))
         prob.solve(solver=cp.CLARABEL)
         if prob.status != "optimal":
             continue
+        values.append(prob.value)
         if best is None or prob.value < best[0] - 1e-9:
             best = (prob.value, np.array(z, dtype=float), [v.value.copy() for v in vs])
+    values.sort()
+    assert values[1] - values[0] > 1e-4, "the integer optimum is not unique"
     return best
 
 
@@ -254,9 +259,9 @@ put("gint_value", gi.value)
 put("gint_x", xi.value)
 
 # mixed-integer QP: integer x in [-3, 3]^3, continuous y
-cq = np.array([0.6, -1.4, 2.3])
-dq = np.array([1.0, -0.5])
-sq = 1.7
+cq = np.array([0.7, -1.3, 2.2])
+dq = np.array([1.1, -0.4])
+sq = 1.9
 put("miqp_in_c", cq)
 put("miqp_in_d", dq)
 put("miqp_in_s", sq)
