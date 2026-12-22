@@ -59,6 +59,8 @@ def record(name, prob, variables, constraints):
         cones += [3, d, 0]
     for d in dims.psd:
         cones += [7, d, 0]
+    for _ in range(dims.exp):
+        cones += [4, 3, 0]
     put(name + "_cones", cones)
     prob.solve(solver=cp.CLARABEL)
     put(name + "_status", STATUS[prob.status])
@@ -214,6 +216,43 @@ x = cp.Variable(2, complex=True)
 t = cp.Variable()
 cons = [cp.SOC(t, (A @ x - b) / (2 - 1j)), cp.real(x[0]) >= 0.2]
 record("csoc", cp.Problem(cp.Minimize(t + cp.norm1(x)), cons), [x, t], [cons[1]])
+
+# ============================ Hermitian matrix atoms (PSD atoms of cvf_atoms_psd) =========
+Hq = cp.Variable((3, 3), hermitian=True)
+Hq.value = Pqf
+Zs = cp.Variable((2, 2), complex=True)
+Zsv = crand(2, 2)
+put_c("Zsv", Zsv)
+Zs.value = Zsv
+expr("lmax", cp.lambda_max(H))
+expr("lmin", cp.lambda_min(H))
+expr("lsl", cp.lambda_sum_largest(H, 2))
+expr("lss", cp.lambda_sum_smallest(H, 2))
+expr("smax", cp.sigma_max(Zs))
+expr("nuc", cp.normNuc(Zs))
+expr("ldet", cp.log_det(Hq))
+expr("vne", cp.von_neumann_entr(Hq))
+expr("mfrac", cp.matrix_frac(z, Hq))
+
+# minimize lambda_max(X) + sum_squares(X - A), X Hermitian
+A = herm(3)
+put_c("clmax_in_A", A)
+X = cp.Variable((3, 3), hermitian=True)
+record("clmax", cp.Problem(cp.Minimize(cp.lambda_max(X) + cp.sum_squares(X - A))), [X], [])
+
+# maximize log_det(X) s.t. re trace(C X) <= 3, lambda_sum_largest(X, 2) <= 2.5
+C = herm(3, psd=True)
+put_c("cldet_in_C", C)
+X = cp.Variable((3, 3), hermitian=True)
+cons = [cp.real(cp.trace(C @ X)) <= 3, cp.lambda_sum_largest(X, 2) <= 2.5]
+record("cldet", cp.Problem(cp.Maximize(cp.log_det(X)), cons), [X], cons)
+
+# minimize normNuc(Z) + sigma_max(Z) + sum_squares(Z - B) - lambda_min(H), H = Z + Z^H
+B = crand(2, 2)
+put_c("cnuc_in_B", B)
+Z = cp.Variable((2, 2), complex=True)
+obj = cp.normNuc(Z) + cp.sigma_max(Z) + cp.sum_squares(Z - B) - cp.lambda_min(Z + Z.H)
+record("cnuc", cp.Problem(cp.Minimize(obj)), [Z], [])
 
 with open(OUT, "w") as f:
     f.write("\n".join(lines) + "\n")

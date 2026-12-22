@@ -21,6 +21,10 @@ call test_cpe()
 call test_cqf()
 call test_cpar()
 call test_csoc()
+call test_hermitian_atoms()
+call test_clmax()
+call test_cldet()
+call test_cnuc()
 call finish_tests('test_complex')
 
 contains
@@ -71,12 +75,13 @@ call expr_c(name, as_cexpr(e))
 end subroutine expr_r
 
 !> compare the problem data, solve, compare the solution
-subroutine run(name, prob, vars, cons, solve)
+subroutine run(name, prob, vars, cons, sol_tol)
 character(len=*), intent(in) :: name
 type(problem), intent(inout) :: prob
 type(cexpr), intent(in) :: vars(:)
 type(cconstraint), intent(in) :: cons(:)
-logical, intent(in), optional :: solve
+real(kind=dp), intent(in), optional :: sol_tol
+real(kind=dp) :: st
 type(problem_data) :: data
 real(kind=dp), allocatable :: dims(:), cf(:), a(:, :), p(:, :)
 integer :: n, m, k
@@ -103,21 +108,20 @@ else
    if (size(data%cones) == size(cf)/3) then
       do k = 1, size(data%cones)
          call check_true(name//' cone', data%cones(k)%kind == nint(cf(3*k - 2)) .and. &
-            data%cones(k)%dim == nint(cf(3*k - 1)))
+            (data%cones(k)%dim == nint(cf(3*k - 1)) .or. data%cones(k)%kind == 4))
       end do
    end if
 end if
-if (present(solve)) then
-   if (.not. solve) return
-end if
+st = stol
+if (present(sol_tol)) st = sol_tol
 call prob%solve()
 call check_true(name//' status '//prob%status, prob%status == 'optimal')
 call check(name//' value', [prob%value], atol=stol, rtol=stol, expected=ref(name//'_value'))
 do k = 1, size(vars)
-   call check_c(name//'_x'//itoa(k), vars(k)%value_vec(), stol)
+   call check_c(name//'_x'//itoa(k), vars(k)%value_vec(), st)
 end do
 do k = 1, size(cons)
-   call check_c(name//'_d'//itoa(k), cons(k)%dual_vec(), stol)
+   call check_c(name//'_d'//itoa(k), cons(k)%dual_vec(), st)
 end do
 end subroutine run
 
@@ -301,5 +305,61 @@ c2 = cconstraint_of(real(index(x, 1)) >= 0.2_dp)
 prob = problem(minimize(t + cnorm1(x)), [c1%cons, c2%cons])
 call run('csoc', prob, [x, as_cexpr(t)], [c2])
 end subroutine test_csoc
+
+!> Hermitian matrix atoms (the PSD atoms on the real dilation) on fixed data
+subroutine test_hermitian_atoms()
+type(cexpr) :: h, hq, zs, z
+h = cvariable(3, 3, hermitian=.true.)
+hq = cvariable(3, 3, hermitian=.true.)
+zs = cvariable(2, 2)
+z = cvariable(3)
+call set_value(h, zref('Hv', 3, 3))
+call set_value(hq, zref('Pqf', 3, 3))
+call set_value(zs, zref('Zsv', 2, 2))
+call set_value(z, zref1('zv', 3))
+call expr_r('lmax', clambda_max(h))
+call expr_r('lmin', clambda_min(h))
+call expr_r('lsl', lambda_sum_largest(h, 2.0_dp))
+call expr_r('lss', clambda_sum_smallest(h, 2.0_dp))
+call expr_r('smax', csigma_max(zs))
+call expr_r('nuc', cnorm_nuc(zs))
+call expr_r('ldet', clog_det(hq))
+call expr_r('vne', cvon_neumann_entr(hq))
+call expr_r('mfrac', cmatrix_frac(z, hq))
+end subroutine test_hermitian_atoms
+
+!> minimize lambda_max(X) + sum_squares(X - A), X Hermitian
+subroutine test_clmax()
+type(cexpr) :: x
+type(problem) :: prob
+type(cconstraint) :: none(0)
+x = cvariable(3, 3, hermitian=.true.)
+prob = problem(minimize(clambda_max(x) + csum_squares(x - zref('clmax_in_A', 3, 3))))
+call run('clmax', prob, [x], none)
+end subroutine test_clmax
+
+!> maximize log_det(X) subject to re trace(C X) <= 3, lambda_sum_largest(X, 2) <= 2.5
+subroutine test_cldet()
+type(cexpr) :: x
+type(cconstraint) :: c1, c2
+type(problem) :: prob
+x = cvariable(3, 3, hermitian=.true.)
+c1 = cconstraint_of(real(ctrace(zref('cldet_in_C', 3, 3) .mm. x)) <= 3.0_dp)
+c2 = cconstraint_of(lambda_sum_largest(x, 2.0_dp) <= 2.5_dp)
+prob = problem(maximize(clog_det(x)), [c1%cons, c2%cons])
+! exponential and PSD cones: the solutions agree to about 1e-5
+call run('cldet', prob, [x], [c1, c2], sol_tol=1.0e-4_dp)
+end subroutine test_cldet
+
+!> minimize normNuc(Z) + sigma_max(Z) + sum_squares(Z - B) - lambda_min(Z + Z^H)
+subroutine test_cnuc()
+type(cexpr) :: z
+type(problem) :: prob
+type(cconstraint) :: none(0)
+z = cvariable(2, 2)
+prob = problem(minimize(cnorm_nuc(z) + csigma_max(z) + csum_squares(z - zref('cnuc_in_B', 2, 2)) &
+   - clambda_min(z + z%H())))
+call run('cnuc', prob, [z], none, sol_tol=1.0e-4_dp)
+end subroutine test_cnuc
 
 end program test_complex

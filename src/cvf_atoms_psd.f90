@@ -156,6 +156,10 @@ case (k_diag_vec)
    res = pool(id)%ipar(1) == 0
 case (k_promote)
    res = .true.
+case (k_linmap)
+   ! cvxpy's symmetric_wrap (cvf_complex marks it with ipar = [1])
+   res = .false.
+   if (allocated(pool(id)%ipar)) res = pool(id)%ipar(1) == 1
 case default
    res = .false.
 end select

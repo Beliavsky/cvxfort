@@ -44,12 +44,14 @@
 module cvf_complex
 use cvf_kinds, only: dp, nan, raise_error, cvf_value_error, cvf_type_error, &
    cvf_not_implemented
-use cvf_sparse, only: csc_matrix, csc_from_triplets
+use cvf_sparse, only: csc_matrix, csc_from_triplets, csc_identity
 use cvf_expression
 use cvf_atoms_affine
 use cvf_atoms_quad, only: quad_form, quad_over_lin
 use cvf_atoms_norm, only: norm, norm2, pnorm, norm1, norm_inf
 use cvf_atoms_pwl, only: abs
+use cvf_atoms_psd, only: lambda_max, lambda_sum_largest, sigma_max, norm_nuc, log_det, &
+   von_neumann_entr, matrix_frac, sym_expr
 use cvf_constraint
 implicit none
 private
@@ -104,11 +106,13 @@ public :: cvariable, cparameter, cconstant, as_cexpr, cplx, cvalue, cvalue_vec, 
    csub, cmultiply, cmatmul, cdivide, ctranspose, ctransp, csum, cindex, cslice, creshape, &
    cvec, chstack, cvstack, cbmat, ctrace, cdiag, cupper_tri, ckron, cconv, ccumsum, &
    cpromote, cnorm, cpnorm, cnorm1, cnorm_inf, cnorm2, csum_squares, cquad_over_lin, &
-   cquad_form, hermitian_dilation, cequality, czero, cpsd, cnsd, csoc, cdual_value, &
+   cquad_form, hermitian_dilation, clambda_max, clambda_min, clambda_sum_largest, &
+   clambda_sum_smallest, csigma_max, cnorm_nuc, clog_det, cvon_neumann_entr, cmatrix_frac, &
+   cequality, czero, cpsd, cnsd, csoc, cdual_value, &
    cconstraint_of
 public :: operator(+), operator(-), operator(*), operator(/), operator(.mm.), operator(==), &
    matmul, sum, transpose, reshape, index, kron, conv, abs, norm, norm2, quad_form, &
-   quad_over_lin, psd, nsd, set_value, real, aimag, conjg
+   quad_over_lin, psd, nsd, set_value, real, aimag, conjg, lambda_sum_largest
 
 interface cconstant
    module procedure cconstant_z0, cconstant_z1, cconstant_z2, cconstant_r0, cconstant_r1, &
@@ -177,6 +181,9 @@ end interface cquad_over_lin
 interface quad_over_lin
    module procedure cquad_over_lin_ce, cquad_over_lin_cr0
 end interface quad_over_lin
+interface lambda_sum_largest
+   module procedure clambda_sum_largest
+end interface lambda_sum_largest
 interface cpsd
    module procedure cpsd_1, cpsd_2
 end interface cpsd
@@ -261,13 +268,13 @@ contains
 ! ================================ helpers ================================================
 
 !> the real expression of a part (id 0: absent)
-type(expr) function ex(id) result(e)
+recursive type(expr) function ex(id) result(e)
 integer, intent(in) :: id
 e%id = id
 end function ex
 
 !> a complex expression from its parts (either may have id 0, not both)
-type(cexpr) function mkc(re, im) result(c)
+recursive type(cexpr) function mkc(re, im) result(c)
 type(expr), intent(in) :: re, im
 c%re = re%id
 c%im = im%id
@@ -282,7 +289,7 @@ else
 end if
 end function mkc
 
-type(expr) function zeros_e(m, n) result(e)
+recursive type(expr) function zeros_e(m, n) result(e)
 integer, intent(in) :: m, n
 real(kind=dp), allocatable :: z(:, :)
 allocate (z(m, n))
@@ -292,7 +299,7 @@ end function zeros_e
 
 !> the part, or zeros of the shape of the other part when it is absent (cvxpy's
 !> Constant(np.zeros(shape)) fill of separable_canon and equality_canon)
-type(expr) function re_or_zero(c) result(e)
+recursive type(expr) function re_or_zero(c) result(e)
 type(cexpr), intent(in) :: c
 if (c%re /= 0) then
    e%id = c%re
@@ -301,7 +308,7 @@ else
 end if
 end function re_or_zero
 
-type(expr) function im_or_zero(c) result(e)
+recursive type(expr) function im_or_zero(c) result(e)
 type(cexpr), intent(in) :: c
 if (c%im /= 0) then
    e%id = c%im
@@ -311,7 +318,7 @@ end if
 end function im_or_zero
 
 !> the row-major entries of a matrix as a row (cvxpy's hstack over the rows of x)
-type(expr) function row_major_row(a) result(e)
+recursive type(expr) function row_major_row(a) result(e)
 type(expr), intent(in) :: a
 if (ncols(a) == 1) then
    e = transpose(vec(a))
@@ -320,7 +327,7 @@ else
 end if
 end function row_major_row
 
-logical function herm_data(re, im)
+recursive logical function herm_data(re, im)
 real(kind=dp), intent(in) :: re(:, :), im(:, :)
 real(kind=dp) :: tol
 herm_data = .false.
@@ -333,7 +340,7 @@ end function herm_data
 
 !> cvxpy's Variable(shape, complex=True), imag=True or hermitian=True (Complex2Real's
 !> variable canonicalizer creates the real variables of the parts)
-type(cexpr) function cvariable(rows, cols, name, imag, hermitian) result(c)
+recursive type(cexpr) function cvariable(rows, cols, name, imag, hermitian) result(c)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
 logical, intent(in), optional :: imag, hermitian
@@ -370,7 +377,7 @@ else if (hm) then
    end if
    if (n > 1) then
       v = named_var(n*(n - 1)/2, 1, nm, '_imag')
-      i = linear_map(v, skew_map(n), n, n)
+      i%id = new_node(k_linmap, n, n, args=[v%id], ipar=[2], sdata=skew_map(n))
    else
       i = zeros_e(1, 1)
    end if
@@ -389,7 +396,7 @@ else
    c%im_leaf = i%id
 end if
 contains
-   type(expr) function named_var(mm, nn, base, suffix) result(e)
+   recursive type(expr) function named_var(mm, nn, base, suffix) result(e)
    integer, intent(in) :: mm, nn
    character(len=*), intent(in) :: base, suffix
    if (len(base) > 0) then
@@ -402,7 +409,7 @@ end function cvariable
 
 !> vec(U - U'), U the strictly upper triangular matrix filled row by row from a vector of
 !> n(n-1)/2 entries (cvxpy's skew_symmetric_wrap(vec_to_upper_tri(v, strict=True) - ...'))
-function skew_map(n) result(s)
+recursive function skew_map(n) result(s)
 integer, intent(in) :: n
 type(csc_matrix) :: s
 integer :: i, j, k
@@ -427,7 +434,7 @@ end function skew_map
 !> cvxpy's Parameter(shape, complex=True), imag=True or hermitian=True: the real
 !> parameters <name>_real and <name>_imag of the parts (a Hermitian parameter has the strict
 !> upper triangle of its imaginary part as a vector parameter, as cvxpy's _param_canon)
-type(cexpr) function cparameter(rows, cols, name, imag, hermitian) result(c)
+recursive type(cexpr) function cparameter(rows, cols, name, imag, hermitian) result(c)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
 logical, intent(in), optional :: imag, hermitian
@@ -455,7 +462,7 @@ else if (hm) then
    r = parameter(m, n, name=nm//'_real')
    if (n > 1) then
       v = parameter(n*(n - 1)/2, 1, name=nm//'_imag')
-      i = linear_map(v, skew_map(n), n, n)
+      i%id = new_node(k_linmap, n, n, args=[v%id], ipar=[2], sdata=skew_map(n))
    else
       i = zeros_e(1, 1)
    end if
@@ -475,7 +482,7 @@ c%leaf = 2
 end function cparameter
 
 !> set the value of a complex variable or parameter (the values of its real leaves)
-subroutine cset_value2(c, z)
+recursive subroutine cset_value2(c, z)
 type(cexpr), intent(in) :: c
 complex(kind=dp), intent(in) :: z(:, :)
 integer :: i, j, k, n
@@ -512,7 +519,7 @@ if (c%im_leaf /= 0) then
 end if
 end subroutine cset_value2
 
-subroutine cset_value1(c, z)
+recursive subroutine cset_value1(c, z)
 type(cexpr), intent(in) :: c
 complex(kind=dp), intent(in) :: z(:)
 if (size(z) /= c%rows*c%cols) call raise_error(cvf_value_error, &
@@ -520,7 +527,7 @@ if (size(z) /= c%rows*c%cols) call raise_error(cvf_value_error, &
 call cset_value2(c, reshape(z, [c%rows, c%cols]))
 end subroutine cset_value1
 
-subroutine cset_value0(c, z)
+recursive subroutine cset_value0(c, z)
 type(cexpr), intent(in) :: c
 complex(kind=dp), intent(in) :: z
 call cset_value1(c, [z])
@@ -528,7 +535,7 @@ end subroutine cset_value0
 
 !> cvxpy's Constant of complex data (constant_canon): both parts, or only the imaginary part
 !> when the real part is negligible (max |re| < 1e-5 <= max |im|, cvxpy's is_imag)
-type(cexpr) function cconstant_z2(z) result(c)
+recursive type(cexpr) function cconstant_z2(z) result(c)
 complex(kind=dp), intent(in) :: z(:, :)
 real(kind=dp) :: rmax, imax
 rmax = 0.0_dp
@@ -546,39 +553,39 @@ c%leaf = 3
 if (size(z, 1) == size(z, 2)) c%herm = herm_data(real(z, dp), aimag(z))
 end function cconstant_z2
 
-type(cexpr) function cconstant_z1(z) result(c)
+recursive type(cexpr) function cconstant_z1(z) result(c)
 complex(kind=dp), intent(in) :: z(:)
 c = cconstant_z2(reshape(z, [size(z), 1]))
 end function cconstant_z1
 
-type(cexpr) function cconstant_z0(z) result(c)
+recursive type(cexpr) function cconstant_z0(z) result(c)
 complex(kind=dp), intent(in) :: z
 c = cconstant_z2(reshape([z], [1, 1]))
 end function cconstant_z0
 
-type(cexpr) function cconstant_r2(x) result(c)
+recursive type(cexpr) function cconstant_r2(x) result(c)
 real(kind=dp), intent(in) :: x(:, :)
 c = as_cexpr(constant(x))
 end function cconstant_r2
 
-type(cexpr) function cconstant_r1(x) result(c)
+recursive type(cexpr) function cconstant_r1(x) result(c)
 real(kind=dp), intent(in) :: x(:)
 c = as_cexpr(constant(x))
 end function cconstant_r1
 
-type(cexpr) function cconstant_r0(x) result(c)
+recursive type(cexpr) function cconstant_r0(x) result(c)
 real(kind=dp), intent(in) :: x
 c = as_cexpr(constant(x))
 end function cconstant_r0
 
 !> a real expression as a complex one (no imaginary part)
-type(cexpr) function as_cexpr(e) result(c)
+recursive type(cexpr) function as_cexpr(e) result(c)
 type(expr), intent(in) :: e
 c = mkc(e, ex(0))
 end function as_cexpr
 
 !> the complex expression re + i im from real expressions (im optional)
-type(cexpr) function cplx(re, im) result(c)
+recursive type(cexpr) function cplx(re, im) result(c)
 type(expr), intent(in) :: re
 type(expr), intent(in), optional :: im
 if (present(im)) then
@@ -593,7 +600,7 @@ end function cplx
 ! ================================ values and analysis ====================================
 
 !> numeric value (NaN where a leaf has no value)
-function cvalue(c) result(z)
+recursive function cvalue(c) result(z)
 type(cexpr), intent(in) :: c
 complex(kind=dp), allocatable :: z(:, :)
 real(kind=dp), allocatable :: r(:, :), i(:, :)
@@ -605,7 +612,7 @@ if (c%im /= 0) i = value(ex(c%im))
 z = cmplx(r, i, kind=dp)
 end function cvalue
 
-function cvalue_vec(c) result(z)
+recursive function cvalue_vec(c) result(z)
 type(cexpr), intent(in) :: c
 complex(kind=dp), allocatable :: z(:)
 complex(kind=dp), allocatable :: a(:, :)
@@ -614,25 +621,25 @@ z = reshape(a, [size(a)])
 end function cvalue_vec
 
 !> no imaginary part (cvxpy's is_real, from the parts left by complex2real)
-logical function is_real(c)
+recursive logical function is_real(c)
 type(cexpr), intent(in) :: c
 is_real = c%im == 0
 end function is_real
 
 !> no real part
-logical function is_imag(c)
+recursive logical function is_imag(c)
 type(cexpr), intent(in) :: c
 is_imag = c%re == 0
 end function is_imag
 
-logical function is_complex(c)
+recursive logical function is_complex(c)
 type(cexpr), intent(in) :: c
 is_complex = c%im /= 0
 end function is_complex
 
 !> cvxpy's is_hermitian: Hermitian leaves and constants, and the atoms that keep the
 !> property; a real expression is Hermitian when it is symmetric
-logical function is_hermitian(c)
+recursive logical function is_hermitian(c)
 type(cexpr), intent(in) :: c
 if (c%rows /= c%cols) then
    is_hermitian = .false.
@@ -645,33 +652,33 @@ else
 end if
 end function is_hermitian
 
-logical function c_affine(c)
+recursive logical function c_affine(c)
 type(cexpr), intent(in) :: c
 c_affine = .true.
 if (c%re /= 0) c_affine = is_affine_id(c%re)
 if (c%im /= 0) c_affine = c_affine .and. is_affine_id(c%im)
 end function c_affine
 
-logical function c_constant(c)
+recursive logical function c_constant(c)
 type(cexpr), intent(in) :: c
 c_constant = .true.
 if (c%re /= 0) c_constant = is_constant_id(c%re)
 if (c%im /= 0) c_constant = c_constant .and. is_constant_id(c%im)
 end function c_constant
 
-function tb_cvalue(self) result(z)
+recursive function tb_cvalue(self) result(z)
 class(cexpr), intent(in) :: self
 complex(kind=dp), allocatable :: z(:, :)
 z = cvalue(cexpr_copy(self))
 end function tb_cvalue
 
-function tb_cvalue_vec(self) result(z)
+recursive function tb_cvalue_vec(self) result(z)
 class(cexpr), intent(in) :: self
 complex(kind=dp), allocatable :: z(:)
 z = cvalue_vec(cexpr_copy(self))
 end function tb_cvalue_vec
 
-type(cexpr) function cexpr_copy(self) result(c)
+recursive type(cexpr) function cexpr_copy(self) result(c)
 class(cexpr), intent(in) :: self
 c%re = self%re
 c%im = self%im
@@ -684,57 +691,57 @@ c%im_leaf = self%im_leaf
 c%compact = self%compact
 end function cexpr_copy
 
-logical function tb_is_real(self)
+recursive logical function tb_is_real(self)
 class(cexpr), intent(in) :: self
 tb_is_real = is_real(cexpr_copy(self))
 end function tb_is_real
 
-logical function tb_is_imag(self)
+recursive logical function tb_is_imag(self)
 class(cexpr), intent(in) :: self
 tb_is_imag = is_imag(cexpr_copy(self))
 end function tb_is_imag
 
-logical function tb_is_complex(self)
+recursive logical function tb_is_complex(self)
 class(cexpr), intent(in) :: self
 tb_is_complex = is_complex(cexpr_copy(self))
 end function tb_is_complex
 
-logical function tb_is_hermitian(self)
+recursive logical function tb_is_hermitian(self)
 class(cexpr), intent(in) :: self
 tb_is_hermitian = is_hermitian(cexpr_copy(self))
 end function tb_is_hermitian
 
-logical function tb_is_affine(self)
+recursive logical function tb_is_affine(self)
 class(cexpr), intent(in) :: self
 tb_is_affine = c_affine(cexpr_copy(self))
 end function tb_is_affine
 
-logical function tb_is_constant(self)
+recursive logical function tb_is_constant(self)
 class(cexpr), intent(in) :: self
 tb_is_constant = c_constant(cexpr_copy(self))
 end function tb_is_constant
 
-type(expr) function tb_real(self) result(e)
+recursive type(expr) function tb_real(self) result(e)
 class(cexpr), intent(in) :: self
 e = creal(cexpr_copy(self))
 end function tb_real
 
-type(expr) function tb_imag(self) result(e)
+recursive type(expr) function tb_imag(self) result(e)
 class(cexpr), intent(in) :: self
 e = cimag(cexpr_copy(self))
 end function tb_imag
 
-type(cexpr) function tb_conj(self) result(c)
+recursive type(cexpr) function tb_conj(self) result(c)
 class(cexpr), intent(in) :: self
 c = cconj(cexpr_copy(self))
 end function tb_conj
 
-type(cexpr) function tb_transpose(self) result(c)
+recursive type(cexpr) function tb_transpose(self) result(c)
 class(cexpr), intent(in) :: self
 c = ctransp(cexpr_copy(self))
 end function tb_transpose
 
-type(cexpr) function tb_ctranspose(self) result(c)
+recursive type(cexpr) function tb_ctranspose(self) result(c)
 class(cexpr), intent(in) :: self
 c = ctranspose(cexpr_copy(self))
 end function tb_ctranspose
@@ -742,7 +749,7 @@ end function tb_ctranspose
 ! ================================ real, imag, conj =======================================
 
 !> cvxpy's real (real_canon): the real part, 0*imag when there is none
-type(expr) function creal(c) result(e)
+recursive type(expr) function creal(c) result(e)
 type(cexpr), intent(in) :: c
 if (c%re == 0) then
    e = 0.0_dp*ex(c%im)
@@ -752,7 +759,7 @@ end if
 end function creal
 
 !> cvxpy's imag (imag_canon): the imaginary part, 0*real when there is none
-type(expr) function cimag(c) result(e)
+recursive type(expr) function cimag(c) result(e)
 type(cexpr), intent(in) :: c
 if (c%im == 0) then
    e = 0.0_dp*ex(c%re)
@@ -762,7 +769,7 @@ end if
 end function cimag
 
 !> cvxpy's conj (conj_canon)
-type(cexpr) function cconj(c) result(r)
+recursive type(cexpr) function cconj(c) result(r)
 type(cexpr), intent(in) :: c
 if (c%im == 0) then
    r = mkc(ex(c%re), ex(0))
@@ -775,7 +782,7 @@ end function cconj
 ! ================================ separable atoms ========================================
 
 !> -c (NegExpression)
-type(cexpr) function cneg(c) result(r)
+recursive type(cexpr) function cneg(c) result(r)
 type(cexpr), intent(in) :: c
 type(expr) :: a, b
 if (c%re /= 0) a = -ex(c%re)
@@ -785,7 +792,7 @@ r%herm = is_hermitian(c)
 end function cneg
 
 !> a + b (AddExpression, separable_canon)
-type(cexpr) function cadd_cc(a, b) result(r)
+recursive type(cexpr) function cadd_cc(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 if (a%im == 0 .and. b%im == 0) then
    r = mkc(ex(a%re) + ex(b%re), ex(0))
@@ -798,13 +805,13 @@ r%herm = r%rows == r%cols .and. is_hermitian(a) .and. is_hermitian(b)
 end function cadd_cc
 
 !> a - b = a + (-b)
-type(cexpr) function csub_cc(a, b) result(r)
+recursive type(cexpr) function csub_cc(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 r = cadd_cc(a, cneg(b))
 end function csub_cc
 
 !> transpose (separable)
-type(cexpr) function ctransp(c) result(r)
+recursive type(cexpr) function ctransp(c) result(r)
 type(cexpr), intent(in) :: c
 type(expr) :: a, b
 if (c%re /= 0) a = transpose(ex(c%re))
@@ -814,7 +821,7 @@ r%herm = is_hermitian(c)
 end function ctransp
 
 !> conjugate transpose, cvxpy's .H (transpose of conj; the transpose of a real expression)
-type(cexpr) function ctranspose(c) result(r)
+recursive type(cexpr) function ctranspose(c) result(r)
 type(cexpr), intent(in) :: c
 if (c%im == 0) then
    r = ctransp(c)
@@ -824,7 +831,7 @@ end if
 end function ctranspose
 
 !> sum of all entries, or along dim (as sum of real expressions)
-type(cexpr) function csum(c, dim, keepdims) result(r)
+recursive type(cexpr) function csum(c, dim, keepdims) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -834,7 +841,7 @@ if (c%im /= 0) b = sum(ex(c%im), dim, keepdims)
 r = mkc(a, b)
 end function csum
 
-type(cexpr) function cindex_1(c, i) result(r)
+recursive type(cexpr) function cindex_1(c, i) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: i
 type(expr) :: a, b
@@ -843,7 +850,7 @@ if (c%im /= 0) b = index(ex(c%im), i)
 r = mkc(a, b)
 end function cindex_1
 
-type(cexpr) function cindex_2(c, i, j) result(r)
+recursive type(cexpr) function cindex_2(c, i, j) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: i, j
 type(expr) :: a, b
@@ -852,7 +859,7 @@ if (c%im /= 0) b = index(ex(c%im), i, j)
 r = mkc(a, b)
 end function cindex_2
 
-type(cexpr) function cindex_v(c, idx) result(r)
+recursive type(cexpr) function cindex_v(c, idx) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: idx(:)
 type(expr) :: a, b
@@ -861,7 +868,7 @@ if (c%im /= 0) b = index(ex(c%im), idx)
 r = mkc(a, b)
 end function cindex_v
 
-type(cexpr) function cindex_vv(c, rows, cols) result(r)
+recursive type(cexpr) function cindex_vv(c, rows, cols) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: rows(:), cols(:)
 type(expr) :: a, b
@@ -871,7 +878,7 @@ r = mkc(a, b)
 end function cindex_vv
 
 !> the block c(r1:r2:rstep, c1:c2:cstep), as slice of real expressions
-type(cexpr) function cslice(c, r1, r2, c1, c2, rstep, cstep) result(r)
+recursive type(cexpr) function cslice(c, r1, r2, c1, c2, rstep, cstep) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: r1, r2
 integer, intent(in), optional :: c1, c2, rstep, cstep
@@ -881,7 +888,7 @@ if (c%im /= 0) b = slice(ex(c%im), r1, r2, c1, c2, rstep, cstep)
 r = mkc(a, b)
 end function cslice
 
-type(cexpr) function creshape(c, shape) result(r)
+recursive type(cexpr) function creshape(c, shape) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: shape(2)
 type(expr) :: a, b
@@ -890,14 +897,14 @@ if (c%im /= 0) b = reshape(ex(c%im), shape)
 r = mkc(a, b)
 end function creshape
 
-type(cexpr) function cvec(c) result(r)
+recursive type(cexpr) function cvec(c) result(r)
 type(cexpr), intent(in) :: c
 r = creshape(c, [c%rows*c%cols, 1])
 end function cvec
 
 !> concatenation of a list (separable_canon with the zero fill of missing parts);
 !> how = 1 hstack, 2 vstack
-type(cexpr) function cstack(list, how) result(r)
+recursive type(cexpr) function cstack(list, how) result(r)
 type(cexpr), intent(in) :: list(:)
 integer, intent(in) :: how
 type(expr), allocatable :: a(:), b(:)
@@ -930,7 +937,7 @@ case default
    r = mkc(stack(a), stack(b))
 end select
 contains
-   type(expr) function stack(l) result(e)
+   recursive type(expr) function stack(l) result(e)
    type(expr), intent(in) :: l(:)
    if (how == 1) then
       e = hstack(l)
@@ -941,19 +948,19 @@ contains
 end function cstack
 
 !> horizontal concatenation of complex expressions
-type(cexpr) function chstack(list) result(r)
+recursive type(cexpr) function chstack(list) result(r)
 type(cexpr), intent(in) :: list(:)
 r = cstack(list, 1)
 end function chstack
 
 !> vertical concatenation of complex expressions
-type(cexpr) function cvstack(list) result(r)
+recursive type(cexpr) function cvstack(list) result(r)
 type(cexpr), intent(in) :: list(:)
 r = cstack(list, 2)
 end function cvstack
 
 !> block matrix (cvxpy's bmat: vstack of hstacks)
-type(cexpr) function cbmat(blocks) result(r)
+recursive type(cexpr) function cbmat(blocks) result(r)
 type(cexpr), intent(in) :: blocks(:, :)
 type(cexpr), allocatable :: rows(:)
 integer :: i
@@ -965,7 +972,7 @@ r = cvstack(rows)
 end function cbmat
 
 !> trace (trace_canon): the trace of a Hermitian matrix has no imaginary part
-type(cexpr) function ctrace(c) result(r)
+recursive type(cexpr) function ctrace(c) result(r)
 type(cexpr), intent(in) :: c
 type(expr) :: a, b
 if (c%rows /= c%cols) call raise_error(cvf_value_error, 'trace: argument must be square')
@@ -976,7 +983,7 @@ r = mkc(a, b)
 end function ctrace
 
 !> diag: of a vector the diagonal matrix, of a square matrix its k-th diagonal (separable)
-type(cexpr) function cdiag(c, k) result(r)
+recursive type(cexpr) function cdiag(c, k) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: k
 type(expr) :: a, b
@@ -990,7 +997,7 @@ r = mkc(a, b)
 r%herm = (c%rows == 1 .or. c%cols == 1) .and. kk == 0 .and. c%im == 0
 end function cdiag
 
-type(cexpr) function cupper_tri(c) result(r)
+recursive type(cexpr) function cupper_tri(c) result(r)
 type(cexpr), intent(in) :: c
 type(expr) :: a, b
 if (c%re /= 0) a = upper_tri(ex(c%re))
@@ -998,7 +1005,7 @@ if (c%im /= 0) b = upper_tri(ex(c%im))
 r = mkc(a, b)
 end function cupper_tri
 
-type(cexpr) function ccumsum(c, dim) result(r)
+recursive type(cexpr) function ccumsum(c, dim) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: dim
 type(expr) :: a, b
@@ -1007,7 +1014,7 @@ if (c%im /= 0) b = cumsum(ex(c%im), dim)
 r = mkc(a, b)
 end function ccumsum
 
-type(cexpr) function cpromote(c, rows, cols) result(r)
+recursive type(cexpr) function cpromote(c, rows, cols) result(r)
 type(cexpr), intent(in) :: c
 integer, intent(in) :: rows, cols
 type(expr) :: a, b
@@ -1019,7 +1026,7 @@ end function cpromote
 ! ================================ products ===============================================
 
 !> the binary atom op applied to two parts, absent if either is (aff_canon's join)
-type(expr) function join(op, a, b) result(e)
+recursive type(expr) function join(op, a, b) result(e)
 integer, intent(in) :: op, a, b
 if (a == 0 .or. b == 0) return
 select case (op)
@@ -1037,7 +1044,7 @@ end select
 end function join
 
 !> aff_canon's add: lh + rh (or lh - rh), either may be absent
-type(expr) function addh(lh, rh, negate) result(e)
+recursive type(expr) function addh(lh, rh, negate) result(e)
 type(expr), intent(in) :: lh, rh
 logical, intent(in) :: negate
 type(expr) :: r
@@ -1053,7 +1060,7 @@ end if
 end function addh
 
 !> multiply_like_canon: (ar + i ai) op (br + i bi)
-type(cexpr) function mul_like(op, a, b) result(r)
+recursive type(cexpr) function mul_like(op, a, b) result(r)
 integer, intent(in) :: op
 type(cexpr), intent(in) :: a, b
 type(expr) :: rr, ii, ri, ir
@@ -1065,33 +1072,33 @@ r = mkc(addh(rr, ii, .true.), addh(ri, ir, .false.))
 end function mul_like
 
 !> elementwise product (cvxpy's multiply)
-type(cexpr) function cmultiply_cc(a, b) result(r)
+recursive type(cexpr) function cmultiply_cc(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 r = mul_like(op_multiply, a, b)
 r%herm = r%rows == r%cols .and. is_hermitian(a) .and. is_hermitian(b)
 end function cmultiply_cc
 
 !> matrix product (cvxpy's @)
-type(cexpr) function cmatmul_cc(a, b) result(r)
+recursive type(cexpr) function cmatmul_cc(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 r = mul_like(op_matmul, a, b)
 end function cmatmul_cc
 
 !> Kronecker product (one operand constant)
-type(cexpr) function ckron(a, b) result(r)
+recursive type(cexpr) function ckron(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 r = mul_like(op_kron, a, b)
 end function ckron
 
 !> 1-d convolution (one operand constant)
-type(cexpr) function cconv(a, b) result(r)
+recursive type(cexpr) function cconv(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 r = mul_like(op_conv, a, b)
 end function cconv
 
 !> division by a constant (div_canon): a real divisor divides the parts; for a complex one
 !> z/c = z conj(c)/|c|^2
-type(cexpr) function cdiv_cc(a, b) result(r)
+recursive type(cexpr) function cdiv_cc(a, b) result(r)
 type(cexpr), intent(in) :: a, b
 type(expr) :: rc, ic, abs_sq, recip_re, recip_im
 if (b%im == 0) then
@@ -1110,50 +1117,50 @@ recip_im = divide(-ic, abs_sq)
 r = mkc(addh(mulp(a%re, recip_re), mulp(a%im, recip_im), .true.), &
    addh(mulp(a%re, recip_im), mulp(a%im, recip_re), .false.))
 contains
-   type(expr) function mulp(x, y) result(e)
+   recursive type(expr) function mulp(x, y) result(e)
    integer, intent(in) :: x
    type(expr), intent(in) :: y
    if (x /= 0) e = multiply(ex(x), y)
    end function mulp
 end function cdiv_cc
 
-type(cexpr) function cdiv_ce(a, b) result(r)
+recursive type(cexpr) function cdiv_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = cdiv_cc(a, as_cexpr(b))
 end function cdiv_ce
 
-type(cexpr) function cdiv_cz0(a, b) result(r)
+recursive type(cexpr) function cdiv_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cdiv_cc(a, cconstant(b))
 end function cdiv_cz0
 
-type(cexpr) function cdiv_cr0(a, b) result(r)
+recursive type(cexpr) function cdiv_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = cdiv_cc(a, cconstant(b))
 end function cdiv_cr0
 
-type(cexpr) function cdiv_cz2(a, b) result(r)
+recursive type(cexpr) function cdiv_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cdiv_cc(a, cconstant(b))
 end function cdiv_cz2
 
-type(cexpr) function cdiv_cr2(a, b) result(r)
+recursive type(cexpr) function cdiv_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = cdiv_cc(a, cconstant(b))
 end function cdiv_cr2
 
-type(cexpr) function cdiv_ez0(a, b) result(r)
+recursive type(cexpr) function cdiv_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cdiv_cc(as_cexpr(a), cconstant(b))
 end function cdiv_ez0
 
-type(cexpr) function cdiv_ez2(a, b) result(r)
+recursive type(cexpr) function cdiv_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cdiv_cc(as_cexpr(a), cconstant(b))
@@ -1163,7 +1170,7 @@ end function cdiv_ez2
 
 !> elementwise modulus (abs_canon): of a complex argument the 2-norms of the columns of
 !> [vec(re)'; vec(im)'], reshaped
-type(expr) function c_abs(c) result(e)
+recursive type(expr) function c_abs(c) result(e)
 type(cexpr), intent(in) :: c
 type(expr) :: s
 if (c%re == 0) then
@@ -1177,7 +1184,7 @@ end if
 end function c_abs
 
 !> norm of a complex vector (or along dim): the norm of c_abs (pnorm_canon)
-type(expr) function cnorm(c, p, dim, keepdims) result(e)
+recursive type(expr) function cnorm(c, p, dim, keepdims) result(e)
 type(cexpr), intent(in) :: c
 real(kind=dp), intent(in) :: p
 integer, intent(in), optional :: dim
@@ -1185,13 +1192,13 @@ logical, intent(in), optional :: keepdims
 e = norm(c_abs(c), p, dim, keepdims)
 end function cnorm
 
-type(expr) function cnorm2(c, dim) result(e)
+recursive type(expr) function cnorm2(c, dim) result(e)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: dim
 e = norm2(c_abs(c), dim)
 end function cnorm2
 
-type(expr) function cpnorm(c, p, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function cpnorm(c, p, dim, keepdims, max_denom, approx) result(e)
 type(cexpr), intent(in) :: c
 real(kind=dp), intent(in) :: p
 integer, intent(in), optional :: dim, max_denom
@@ -1199,14 +1206,14 @@ logical, intent(in), optional :: keepdims, approx
 e = pnorm(c_abs(c), p, dim, keepdims, max_denom, approx)
 end function cpnorm
 
-type(expr) function cnorm1(c, dim, keepdims) result(e)
+recursive type(expr) function cnorm1(c, dim, keepdims) result(e)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
 e = norm1(c_abs(c), dim, keepdims)
 end function cnorm1
 
-type(expr) function cnorm_inf(c, dim, keepdims) result(e)
+recursive type(expr) function cnorm_inf(c, dim, keepdims) result(e)
 type(cexpr), intent(in) :: c
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -1215,7 +1222,7 @@ end function cnorm_inf
 
 !> quad_over_lin of a complex x (quad_over_lin_canon): of the 2 x n matrix whose rows are
 !> the row-major entries of re(x) and im(x) (cvxpy's bmat([real, imag]))
-type(expr) function cquad_over_lin_ce(x, y) result(e)
+recursive type(expr) function cquad_over_lin_ce(x, y) result(e)
 type(cexpr), intent(in) :: x
 type(expr), intent(in) :: y
 if (x%im == 0) then
@@ -1225,21 +1232,21 @@ else
 end if
 end function cquad_over_lin_ce
 
-type(expr) function cquad_over_lin_cr0(x, y) result(e)
+recursive type(expr) function cquad_over_lin_cr0(x, y) result(e)
 type(cexpr), intent(in) :: x
 real(kind=dp), intent(in) :: y
 e = cquad_over_lin_ce(x, constant(y))
 end function cquad_over_lin_cr0
 
 !> sum of the squared moduli (cvxpy's sum_squares = quad_over_lin(x, 1))
-type(expr) function csum_squares(c) result(e)
+recursive type(expr) function csum_squares(c) result(e)
 type(cexpr), intent(in) :: c
 e = cquad_over_lin_ce(c, constant(1.0_dp))
 end function csum_squares
 
 !> x^H P x for a Hermitian P (quad_canon): with a complex x, the real quadratic form of
 !> [re(x); im(x)] with [[re P, -im P], [im P, re P]]
-type(expr) function cquad_form_z2(x, p) result(e)
+recursive type(expr) function cquad_form_z2(x, p) result(e)
 type(cexpr), intent(in) :: x
 complex(kind=dp), intent(in) :: p(:, :)
 real(kind=dp), allocatable :: pr(:, :), pi(:, :), blk(:, :)
@@ -1263,32 +1270,15 @@ else
 end if
 end function cquad_form_z2
 
-type(expr) function cquad_form_r2(x, p) result(e)
+recursive type(expr) function cquad_form_r2(x, p) result(e)
 type(cexpr), intent(in) :: x
 real(kind=dp), intent(in) :: p(:, :)
 e = cquad_form_z2(x, cmplx(p, 0.0_dp, kind=dp))
 end function cquad_form_r2
 
-!> the real symmetric dilation [[re X, -im X], [im X, re X]] of a Hermitian X (cvxpy's
-!> expand_complex), whose eigenvalues are those of X, each twice: the argument for the real
-!> spectral atoms in place of a Hermitian one (cvxpy's hermitian_canon: lambda_max,
-!> sigma_max; normNuc, log_det and von_neumann_entr of the dilation are twice those of X,
-!> lambda_sum_largest(X, k) is half that of the dilation with 2k)
-type(expr) function hermitian_dilation(c) result(e)
-type(cexpr), intent(in) :: c
-type(expr) :: r, i
-if (c%im == 0) then
-   e = ex(c%re)
-   return
-end if
-r = re_or_zero(c)
-i = ex(c%im)
-e = bmat(reshape([r, i, -i, r], [2, 2]))
-end function hermitian_dilation
-
 ! ================================ constraints ============================================
 
-type(cconstraint) function finish_cons(kind, re, im) result(cc)
+recursive type(cconstraint) function finish_cons(kind, re, im) result(cc)
 integer, intent(in) :: kind
 type(constraint), intent(in) :: re, im
 cc%kind = kind
@@ -1311,7 +1301,7 @@ end if
 end function finish_cons
 
 !> a real constraint as a complex one (for uniform lists; its dual is real)
-type(cconstraint) function cconstraint_of(c) result(cc)
+recursive type(cconstraint) function cconstraint_of(c) result(cc)
 type(constraint), intent(in) :: c
 type(constraint) :: none
 cc = finish_cons(0, c, none)
@@ -1319,7 +1309,7 @@ end function cconstraint_of
 
 !> lhs == rhs (equality_canon): the real parts, then the imaginary parts (zeros fill an
 !> absent part); the dual is dual(real) + i dual(imag)
-type(cconstraint) function cequality_cc(a, b) result(cc)
+recursive type(cconstraint) function cequality_cc(a, b) result(cc)
 type(cexpr), intent(in) :: a, b
 type(constraint) :: cr, ci
 if (a%im == 0 .and. b%im == 0) then
@@ -1332,7 +1322,7 @@ cc = finish_cons(cc_equality, cr, ci)
 end function cequality_cc
 
 !> x == 0 (zero_canon)
-type(cconstraint) function czero(c) result(cc)
+recursive type(cconstraint) function czero(c) result(cc)
 type(cexpr), intent(in) :: c
 type(constraint) :: cr, ci
 if (c%im == 0) then
@@ -1346,7 +1336,7 @@ end function czero
 
 !> X positive semidefinite, X Hermitian (psd_canon): the real dilation
 !> [[re X, -im X], [im X, re X]] >> 0; the dual is (D11 + D22) + i (D21 - D12)
-type(cconstraint) function cpsd_1(x) result(cc)
+recursive type(cconstraint) function cpsd_1(x) result(cc)
 type(cexpr), intent(in) :: x
 type(constraint) :: c, none
 type(expr) :: r, i
@@ -1369,19 +1359,19 @@ cc%cols = x%cols
 end function cpsd_1
 
 !> a >> b: a - b positive semidefinite
-type(cconstraint) function cpsd_2(a, b) result(cc)
+recursive type(cconstraint) function cpsd_2(a, b) result(cc)
 type(cexpr), intent(in) :: a, b
 cc = cpsd_1(csub_cc(a, b))
 end function cpsd_2
 
 !> x << 0: PSD(0 - x)
-type(cconstraint) function cnsd_1(x) result(cc)
+recursive type(cconstraint) function cnsd_1(x) result(cc)
 type(cexpr), intent(in) :: x
 cc = cpsd_1(csub_cc(as_cexpr(constant(0.0_dp)), x))
 end function cnsd_1
 
 !> a << b: b - a positive semidefinite
-type(cconstraint) function cnsd_2(a, b) result(cc)
+recursive type(cconstraint) function cnsd_2(a, b) result(cc)
 type(cexpr), intent(in) :: a, b
 cc = cpsd_1(csub_cc(b, a))
 end function cnsd_2
@@ -1389,7 +1379,7 @@ end function cnsd_2
 !> second-order cone with a complex X (soc_canon): ||X(:, j)||_2 <= t(j) with the moduli of
 !> the entries: a new variable f >= |vec(X)| (cones [f_k; re_k; im_k]) and SOC(t, f).  As in
 !> cvxpy, the dual of a complex SOC constraint is not recovered (NaN).
-type(cconstraint) function csoc(t, x, axis) result(cc)
+recursive type(cconstraint) function csoc(t, x, axis) result(cc)
 type(expr), intent(in) :: t
 type(cexpr), intent(in) :: x
 integer, intent(in), optional :: axis
@@ -1419,7 +1409,7 @@ end function csoc
 
 !> the dual value of a complex constraint (cvxpy's Complex2Real.invert); NaN before a solve
 !> and for complex SOC constraints
-function cdual_value(cc) result(z)
+recursive function cdual_value(cc) result(z)
 type(cconstraint), intent(in) :: cc
 complex(kind=dp), allocatable :: z(:, :)
 real(kind=dp), allocatable :: d(:, :)
@@ -1452,13 +1442,13 @@ case default
 end select
 end function cdual_value
 
-function tb_cdual_value(self) result(z)
+recursive function tb_cdual_value(self) result(z)
 class(cconstraint), intent(in) :: self
 complex(kind=dp), allocatable :: z(:, :)
 z = cdual_value(cc_copy(self))
 end function tb_cdual_value
 
-function tb_cdual_vec(self) result(z)
+recursive function tb_cdual_vec(self) result(z)
 class(cconstraint), intent(in) :: self
 complex(kind=dp), allocatable :: z(:)
 complex(kind=dp), allocatable :: a(:, :)
@@ -1466,7 +1456,7 @@ a = cdual_value(cc_copy(self))
 z = reshape(a, [size(a)])
 end function tb_cdual_vec
 
-type(cconstraint) function cc_copy(self) result(cc)
+recursive type(cconstraint) function cc_copy(self) result(cc)
 class(cconstraint), intent(in) :: self
 cc%kind = self%kind
 cc%re = self%re
@@ -1476,603 +1466,729 @@ cc%cols = self%cols
 if (allocated(self%cons)) cc%cons = self%cons
 end function cc_copy
 
+
+! ================================ Hermitian matrix atoms =================================
+
+!> cvxpy's symmetric_wrap: the identity map, marked (ipar = [1]) so that sym_expr of
+!> cvf_atoms_psd knows the result is symmetric
+recursive type(expr) function symmetric_wrap(a) result(e)
+type(expr), intent(in) :: a
+integer :: n
+n = nrows(a)
+e%id = new_node(k_linmap, n, n, args=[a%id], ipar=[1], sdata=csc_identity(n*n))
+end function symmetric_wrap
+
+!> cvxpy's is_skew_symmetric of a real expression: skew_symmetric_wrap (the imaginary part
+!> of Hermitian leaves, a linear map marked ipar = [2]), its transpose, real constants
+recursive logical function skew_id(id) result(res)
+integer, intent(in) :: id
+real(kind=dp), allocatable :: d(:, :)
+res = .false.
+if (pool(id)%rows /= pool(id)%cols) return
+select case (pool(id)%kind)
+case (k_constant)
+   d = constant_data(id)
+   res = all(abs(d + transpose(d)) <= 1.0e-10_dp*max(1.0_dp, maxval(abs(d))))
+case (k_transpose)
+   res = skew_id(pool(id)%args(1))
+case (k_linmap)
+   if (allocated(pool(id)%ipar)) res = pool(id)%ipar(1) == 2
+end select
+end function skew_id
+
+!> cvxpy's expand_complex: [[re, -im], [im, re]] (zeros fill an absent part), wrapped as
+!> symmetric when re is symmetric and im skew-symmetric
+recursive type(expr) function expand_complex(c) result(e)
+type(cexpr), intent(in) :: c
+type(expr) :: r, i
+r = re_or_zero(c)
+i = im_or_zero(c)
+e = bmat(reshape([r, i, -i, r], [2, 2]))
+if (sym_expr(r%id) .and. skew_id(i%id)) e = symmetric_wrap(e)
+end function expand_complex
+
+!> the real matrix replacing a Hermitian argument (expand_and_reapply): the real part when
+!> there is no imaginary part, else the dilation
+recursive type(expr) function dilate(c) result(e)
+type(cexpr), intent(in) :: c
+if (c%im == 0) then
+   e = ex(c%re)
+else
+   e = expand_complex(c)
+end if
+end function dilate
+
+!> the real symmetric dilation [[re X, -im X], [im X, re X]] of a Hermitian X (cvxpy's
+!> expand_complex), whose eigenvalues are those of X, each twice; X itself when it is real
+recursive type(expr) function hermitian_dilation(c) result(e)
+type(cexpr), intent(in) :: c
+e = dilate(c)
+end function hermitian_dilation
+
+!> largest eigenvalue of a Hermitian matrix (hermitian_canon)
+recursive type(expr) function clambda_max(c) result(e)
+type(cexpr), intent(in) :: c
+e = lambda_max(dilate(c))
+end function clambda_max
+
+!> smallest eigenvalue, cvxpy's -lambda_max(-X)
+recursive type(expr) function clambda_min(c) result(e)
+type(cexpr), intent(in) :: c
+e = -clambda_max(cneg(c))
+end function clambda_min
+
+!> sum of the k largest eigenvalues (lambda_sum_largest_canon: of the dilation, 2k, halved)
+recursive type(expr) function clambda_sum_largest(c, k) result(e)
+type(cexpr), intent(in) :: c
+real(kind=dp), intent(in) :: k
+if (c%im == 0) then
+   e = lambda_sum_largest(ex(c%re), k)
+else
+   e = lambda_sum_largest(dilate(c), 2.0_dp*k)/2.0_dp
+end if
+end function clambda_sum_largest
+
+!> sum of the k smallest eigenvalues, cvxpy's -lambda_sum_largest(-X, k)
+recursive type(expr) function clambda_sum_smallest(c, k) result(e)
+type(cexpr), intent(in) :: c
+real(kind=dp), intent(in) :: k
+e = -clambda_sum_largest(cneg(c), k)
+end function clambda_sum_smallest
+
+!> largest singular value (hermitian_canon)
+recursive type(expr) function csigma_max(c) result(e)
+type(cexpr), intent(in) :: c
+e = sigma_max(dilate(c))
+end function csigma_max
+
+!> nuclear norm (norm_nuc_canon: of the dilation, halved)
+recursive type(expr) function cnorm_nuc(c) result(e)
+type(cexpr), intent(in) :: c
+e = norm_nuc(dilate(c))
+if (c%im /= 0) e = e/2.0_dp
+end function cnorm_nuc
+
+!> log det of a Hermitian positive definite matrix (norm_nuc_canon: halved)
+recursive type(expr) function clog_det(c) result(e)
+type(cexpr), intent(in) :: c
+e = log_det(dilate(c))
+if (c%im /= 0) e = e/2.0_dp
+end function clog_det
+
+!> von Neumann entropy of a Hermitian psd matrix (von_neumann_entr_canon: halved)
+recursive type(expr) function cvon_neumann_entr(c, quad_approx) result(e)
+type(cexpr), intent(in) :: c
+integer, intent(in), optional :: quad_approx(2)
+e = von_neumann_entr(dilate(c), quad_approx)
+if (c%im /= 0) e = e/2.0_dp
+end function cvon_neumann_entr
+
+!> trace(x^H P^-1 x) (matrix_frac_canon): [re x; im x] with the dilation of P (no wrap)
+recursive type(expr) function cmatrix_frac(x, p) result(e)
+type(cexpr), intent(in) :: x, p
+type(expr) :: r, i
+r = re_or_zero(p)
+i = im_or_zero(p)
+e = matrix_frac(vstack([re_or_zero(x), im_or_zero(x)]), bmat(reshape([r, i, -i, r], [2, 2])))
+end function cmatrix_frac
+
 ! ================================ operators of mixed types ==============================
 
-type(cexpr) function cadd_ce(a, b) result(r)
+recursive type(cexpr) function cadd_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = cadd_cc(a, as_cexpr(b))
 end function cadd_ce
 
-type(cexpr) function cadd_ec(a, b) result(r)
+recursive type(cexpr) function cadd_ec(a, b) result(r)
 type(expr), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cadd_cc(as_cexpr(a), b)
 end function cadd_ec
 
-type(cexpr) function cadd_cz0(a, b) result(r)
+recursive type(cexpr) function cadd_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cadd_cc(a, cconstant(b))
 end function cadd_cz0
 
-type(cexpr) function cadd_z0c(a, b) result(r)
+recursive type(cexpr) function cadd_z0c(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_z0c
 
-type(cexpr) function cadd_cz1(a, b) result(r)
+recursive type(cexpr) function cadd_cz1(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cadd_cc(a, cconstant(b))
 end function cadd_cz1
 
-type(cexpr) function cadd_z1c(a, b) result(r)
+recursive type(cexpr) function cadd_z1c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_z1c
 
-type(cexpr) function cadd_cz2(a, b) result(r)
+recursive type(cexpr) function cadd_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cadd_cc(a, cconstant(b))
 end function cadd_cz2
 
-type(cexpr) function cadd_z2c(a, b) result(r)
+recursive type(cexpr) function cadd_z2c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_z2c
 
-type(cexpr) function cadd_cr0(a, b) result(r)
+recursive type(cexpr) function cadd_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = cadd_cc(a, cconstant(b))
 end function cadd_cr0
 
-type(cexpr) function cadd_r0c(a, b) result(r)
+recursive type(cexpr) function cadd_r0c(a, b) result(r)
 real(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_r0c
 
-type(cexpr) function cadd_cr1(a, b) result(r)
+recursive type(cexpr) function cadd_cr1(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 r = cadd_cc(a, cconstant(b))
 end function cadd_cr1
 
-type(cexpr) function cadd_r1c(a, b) result(r)
+recursive type(cexpr) function cadd_r1c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_r1c
 
-type(cexpr) function cadd_cr2(a, b) result(r)
+recursive type(cexpr) function cadd_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = cadd_cc(a, cconstant(b))
 end function cadd_cr2
 
-type(cexpr) function cadd_r2c(a, b) result(r)
+recursive type(cexpr) function cadd_r2c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cadd_cc(cconstant(a), b)
 end function cadd_r2c
 
-type(cexpr) function cadd_ez0(a, b) result(r)
+recursive type(cexpr) function cadd_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cadd_cc(as_cexpr(a), cconstant(b))
 end function cadd_ez0
 
-type(cexpr) function cadd_z0e(a, b) result(r)
+recursive type(cexpr) function cadd_z0e(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 r = cadd_cc(cconstant(a), as_cexpr(b))
 end function cadd_z0e
 
-type(cexpr) function cadd_ez1(a, b) result(r)
+recursive type(cexpr) function cadd_ez1(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cadd_cc(as_cexpr(a), cconstant(b))
 end function cadd_ez1
 
-type(cexpr) function cadd_z1e(a, b) result(r)
+recursive type(cexpr) function cadd_z1e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 r = cadd_cc(cconstant(a), as_cexpr(b))
 end function cadd_z1e
 
-type(cexpr) function cadd_ez2(a, b) result(r)
+recursive type(cexpr) function cadd_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cadd_cc(as_cexpr(a), cconstant(b))
 end function cadd_ez2
 
-type(cexpr) function cadd_z2e(a, b) result(r)
+recursive type(cexpr) function cadd_z2e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 r = cadd_cc(cconstant(a), as_cexpr(b))
 end function cadd_z2e
 
-type(cexpr) function csub_ce(a, b) result(r)
+recursive type(cexpr) function csub_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = csub_cc(a, as_cexpr(b))
 end function csub_ce
 
-type(cexpr) function csub_ec(a, b) result(r)
+recursive type(cexpr) function csub_ec(a, b) result(r)
 type(expr), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = csub_cc(as_cexpr(a), b)
 end function csub_ec
 
-type(cexpr) function csub_cz0(a, b) result(r)
+recursive type(cexpr) function csub_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = csub_cc(a, cconstant(b))
 end function csub_cz0
 
-type(cexpr) function csub_z0c(a, b) result(r)
+recursive type(cexpr) function csub_z0c(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_z0c
 
-type(cexpr) function csub_cz1(a, b) result(r)
+recursive type(cexpr) function csub_cz1(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = csub_cc(a, cconstant(b))
 end function csub_cz1
 
-type(cexpr) function csub_z1c(a, b) result(r)
+recursive type(cexpr) function csub_z1c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_z1c
 
-type(cexpr) function csub_cz2(a, b) result(r)
+recursive type(cexpr) function csub_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = csub_cc(a, cconstant(b))
 end function csub_cz2
 
-type(cexpr) function csub_z2c(a, b) result(r)
+recursive type(cexpr) function csub_z2c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_z2c
 
-type(cexpr) function csub_cr0(a, b) result(r)
+recursive type(cexpr) function csub_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = csub_cc(a, cconstant(b))
 end function csub_cr0
 
-type(cexpr) function csub_r0c(a, b) result(r)
+recursive type(cexpr) function csub_r0c(a, b) result(r)
 real(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_r0c
 
-type(cexpr) function csub_cr1(a, b) result(r)
+recursive type(cexpr) function csub_cr1(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 r = csub_cc(a, cconstant(b))
 end function csub_cr1
 
-type(cexpr) function csub_r1c(a, b) result(r)
+recursive type(cexpr) function csub_r1c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_r1c
 
-type(cexpr) function csub_cr2(a, b) result(r)
+recursive type(cexpr) function csub_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = csub_cc(a, cconstant(b))
 end function csub_cr2
 
-type(cexpr) function csub_r2c(a, b) result(r)
+recursive type(cexpr) function csub_r2c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = csub_cc(cconstant(a), b)
 end function csub_r2c
 
-type(cexpr) function csub_ez0(a, b) result(r)
+recursive type(cexpr) function csub_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = csub_cc(as_cexpr(a), cconstant(b))
 end function csub_ez0
 
-type(cexpr) function csub_z0e(a, b) result(r)
+recursive type(cexpr) function csub_z0e(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 r = csub_cc(cconstant(a), as_cexpr(b))
 end function csub_z0e
 
-type(cexpr) function csub_ez1(a, b) result(r)
+recursive type(cexpr) function csub_ez1(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = csub_cc(as_cexpr(a), cconstant(b))
 end function csub_ez1
 
-type(cexpr) function csub_z1e(a, b) result(r)
+recursive type(cexpr) function csub_z1e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 r = csub_cc(cconstant(a), as_cexpr(b))
 end function csub_z1e
 
-type(cexpr) function csub_ez2(a, b) result(r)
+recursive type(cexpr) function csub_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = csub_cc(as_cexpr(a), cconstant(b))
 end function csub_ez2
 
-type(cexpr) function csub_z2e(a, b) result(r)
+recursive type(cexpr) function csub_z2e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 r = csub_cc(cconstant(a), as_cexpr(b))
 end function csub_z2e
 
-type(cexpr) function cmul_ce(a, b) result(r)
+recursive type(cexpr) function cmul_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = cmultiply_cc(a, as_cexpr(b))
 end function cmul_ce
 
-type(cexpr) function cmul_ec(a, b) result(r)
+recursive type(cexpr) function cmul_ec(a, b) result(r)
 type(expr), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(as_cexpr(a), b)
 end function cmul_ec
 
-type(cexpr) function cmul_cz0(a, b) result(r)
+recursive type(cexpr) function cmul_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cz0
 
-type(cexpr) function cmul_z0c(a, b) result(r)
+recursive type(cexpr) function cmul_z0c(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_z0c
 
-type(cexpr) function cmul_cz1(a, b) result(r)
+recursive type(cexpr) function cmul_cz1(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cz1
 
-type(cexpr) function cmul_z1c(a, b) result(r)
+recursive type(cexpr) function cmul_z1c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_z1c
 
-type(cexpr) function cmul_cz2(a, b) result(r)
+recursive type(cexpr) function cmul_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cz2
 
-type(cexpr) function cmul_z2c(a, b) result(r)
+recursive type(cexpr) function cmul_z2c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_z2c
 
-type(cexpr) function cmul_cr0(a, b) result(r)
+recursive type(cexpr) function cmul_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cr0
 
-type(cexpr) function cmul_r0c(a, b) result(r)
+recursive type(cexpr) function cmul_r0c(a, b) result(r)
 real(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_r0c
 
-type(cexpr) function cmul_cr1(a, b) result(r)
+recursive type(cexpr) function cmul_cr1(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cr1
 
-type(cexpr) function cmul_r1c(a, b) result(r)
+recursive type(cexpr) function cmul_r1c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_r1c
 
-type(cexpr) function cmul_cr2(a, b) result(r)
+recursive type(cexpr) function cmul_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = cmultiply_cc(a, cconstant(b))
 end function cmul_cr2
 
-type(cexpr) function cmul_r2c(a, b) result(r)
+recursive type(cexpr) function cmul_r2c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), b)
 end function cmul_r2c
 
-type(cexpr) function cmul_ez0(a, b) result(r)
+recursive type(cexpr) function cmul_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cmultiply_cc(as_cexpr(a), cconstant(b))
 end function cmul_ez0
 
-type(cexpr) function cmul_z0e(a, b) result(r)
+recursive type(cexpr) function cmul_z0e(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), as_cexpr(b))
 end function cmul_z0e
 
-type(cexpr) function cmul_ez1(a, b) result(r)
+recursive type(cexpr) function cmul_ez1(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cmultiply_cc(as_cexpr(a), cconstant(b))
 end function cmul_ez1
 
-type(cexpr) function cmul_z1e(a, b) result(r)
+recursive type(cexpr) function cmul_z1e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), as_cexpr(b))
 end function cmul_z1e
 
-type(cexpr) function cmul_ez2(a, b) result(r)
+recursive type(cexpr) function cmul_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cmultiply_cc(as_cexpr(a), cconstant(b))
 end function cmul_ez2
 
-type(cexpr) function cmul_z2e(a, b) result(r)
+recursive type(cexpr) function cmul_z2e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 r = cmultiply_cc(cconstant(a), as_cexpr(b))
 end function cmul_z2e
 
-type(cexpr) function cmm_ce(a, b) result(r)
+recursive type(cexpr) function cmm_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = cmatmul_cc(a, as_cexpr(b))
 end function cmm_ce
 
-type(cexpr) function cmm_ec(a, b) result(r)
+recursive type(cexpr) function cmm_ec(a, b) result(r)
 type(expr), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(as_cexpr(a), b)
 end function cmm_ec
 
-type(cexpr) function cmm_cz0(a, b) result(r)
+recursive type(cexpr) function cmm_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cz0
 
-type(cexpr) function cmm_z0c(a, b) result(r)
+recursive type(cexpr) function cmm_z0c(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), b)
 end function cmm_z0c
 
-type(cexpr) function cmm_cz1(a, b) result(r)
+recursive type(cexpr) function cmm_cz1(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cz1
 
-type(cexpr) function cmm_z1c(a, b) result(r)
+recursive type(cexpr) function cmm_z1c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(reshape(a, [1, size(a)])), b)
 end function cmm_z1c
 
-type(cexpr) function cmm_cz2(a, b) result(r)
+recursive type(cexpr) function cmm_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cz2
 
-type(cexpr) function cmm_z2c(a, b) result(r)
+recursive type(cexpr) function cmm_z2c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), b)
 end function cmm_z2c
 
-type(cexpr) function cmm_cr0(a, b) result(r)
+recursive type(cexpr) function cmm_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cr0
 
-type(cexpr) function cmm_r0c(a, b) result(r)
+recursive type(cexpr) function cmm_r0c(a, b) result(r)
 real(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), b)
 end function cmm_r0c
 
-type(cexpr) function cmm_cr1(a, b) result(r)
+recursive type(cexpr) function cmm_cr1(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cr1
 
-type(cexpr) function cmm_r1c(a, b) result(r)
+recursive type(cexpr) function cmm_r1c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(reshape(a, [1, size(a)])), b)
 end function cmm_r1c
 
-type(cexpr) function cmm_cr2(a, b) result(r)
+recursive type(cexpr) function cmm_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = cmatmul_cc(a, cconstant(b))
 end function cmm_cr2
 
-type(cexpr) function cmm_r2c(a, b) result(r)
+recursive type(cexpr) function cmm_r2c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), b)
 end function cmm_r2c
 
-type(cexpr) function cmm_ez0(a, b) result(r)
+recursive type(cexpr) function cmm_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cmatmul_cc(as_cexpr(a), cconstant(b))
 end function cmm_ez0
 
-type(cexpr) function cmm_z0e(a, b) result(r)
+recursive type(cexpr) function cmm_z0e(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), as_cexpr(b))
 end function cmm_z0e
 
-type(cexpr) function cmm_ez1(a, b) result(r)
+recursive type(cexpr) function cmm_ez1(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cmatmul_cc(as_cexpr(a), cconstant(b))
 end function cmm_ez1
 
-type(cexpr) function cmm_z1e(a, b) result(r)
+recursive type(cexpr) function cmm_z1e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 r = cmatmul_cc(cconstant(reshape(a, [1, size(a)])), as_cexpr(b))
 end function cmm_z1e
 
-type(cexpr) function cmm_ez2(a, b) result(r)
+recursive type(cexpr) function cmm_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cmatmul_cc(as_cexpr(a), cconstant(b))
 end function cmm_ez2
 
-type(cexpr) function cmm_z2e(a, b) result(r)
+recursive type(cexpr) function cmm_z2e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 r = cmatmul_cc(cconstant(a), as_cexpr(b))
 end function cmm_z2e
 
-type(cconstraint) function ceq_ce(a, b) result(r)
+recursive type(cconstraint) function ceq_ce(a, b) result(r)
 type(cexpr), intent(in) :: a
 type(expr), intent(in) :: b
 r = cequality_cc(a, as_cexpr(b))
 end function ceq_ce
 
-type(cconstraint) function ceq_ec(a, b) result(r)
+recursive type(cconstraint) function ceq_ec(a, b) result(r)
 type(expr), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cequality_cc(as_cexpr(a), b)
 end function ceq_ec
 
-type(cconstraint) function ceq_cz0(a, b) result(r)
+recursive type(cconstraint) function ceq_cz0(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cequality_cc(a, cconstant(b))
 end function ceq_cz0
 
-type(cconstraint) function ceq_z0c(a, b) result(r)
+recursive type(cconstraint) function ceq_z0c(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_z0c
 
-type(cconstraint) function ceq_cz1(a, b) result(r)
+recursive type(cconstraint) function ceq_cz1(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cequality_cc(a, cconstant(b))
 end function ceq_cz1
 
-type(cconstraint) function ceq_z1c(a, b) result(r)
+recursive type(cconstraint) function ceq_z1c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_z1c
 
-type(cconstraint) function ceq_cz2(a, b) result(r)
+recursive type(cconstraint) function ceq_cz2(a, b) result(r)
 type(cexpr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cequality_cc(a, cconstant(b))
 end function ceq_cz2
 
-type(cconstraint) function ceq_z2c(a, b) result(r)
+recursive type(cconstraint) function ceq_z2c(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_z2c
 
-type(cconstraint) function ceq_cr0(a, b) result(r)
+recursive type(cconstraint) function ceq_cr0(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 r = cequality_cc(a, cconstant(b))
 end function ceq_cr0
 
-type(cconstraint) function ceq_r0c(a, b) result(r)
+recursive type(cconstraint) function ceq_r0c(a, b) result(r)
 real(kind=dp), intent(in) :: a
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_r0c
 
-type(cconstraint) function ceq_cr1(a, b) result(r)
+recursive type(cconstraint) function ceq_cr1(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 r = cequality_cc(a, cconstant(b))
 end function ceq_cr1
 
-type(cconstraint) function ceq_r1c(a, b) result(r)
+recursive type(cconstraint) function ceq_r1c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:)
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_r1c
 
-type(cconstraint) function ceq_cr2(a, b) result(r)
+recursive type(cconstraint) function ceq_cr2(a, b) result(r)
 type(cexpr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 r = cequality_cc(a, cconstant(b))
 end function ceq_cr2
 
-type(cconstraint) function ceq_r2c(a, b) result(r)
+recursive type(cconstraint) function ceq_r2c(a, b) result(r)
 real(kind=dp), intent(in) :: a(:, :)
 type(cexpr), intent(in) :: b
 r = cequality_cc(b, cconstant(a))
 end function ceq_r2c
 
-type(cconstraint) function ceq_ez0(a, b) result(r)
+recursive type(cconstraint) function ceq_ez0(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b
 r = cequality_cc(as_cexpr(a), cconstant(b))
 end function ceq_ez0
 
-type(cconstraint) function ceq_z0e(a, b) result(r)
+recursive type(cconstraint) function ceq_z0e(a, b) result(r)
 complex(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 r = cequality_cc(as_cexpr(b), cconstant(a))
 end function ceq_z0e
 
-type(cconstraint) function ceq_ez1(a, b) result(r)
+recursive type(cconstraint) function ceq_ez1(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:)
 r = cequality_cc(as_cexpr(a), cconstant(b))
 end function ceq_ez1
 
-type(cconstraint) function ceq_z1e(a, b) result(r)
+recursive type(cconstraint) function ceq_z1e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 r = cequality_cc(as_cexpr(b), cconstant(a))
 end function ceq_z1e
 
-type(cconstraint) function ceq_ez2(a, b) result(r)
+recursive type(cconstraint) function ceq_ez2(a, b) result(r)
 type(expr), intent(in) :: a
 complex(kind=dp), intent(in) :: b(:, :)
 r = cequality_cc(as_cexpr(a), cconstant(b))
 end function ceq_ez2
 
-type(cconstraint) function ceq_z2e(a, b) result(r)
+recursive type(cconstraint) function ceq_z2e(a, b) result(r)
 complex(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 r = cequality_cc(as_cexpr(b), cconstant(a))

@@ -18,7 +18,10 @@ the source, and note any behaviour that differs from the installed 1.9 used for 
   `cvf_clarabel*` (conic solver: `clarabel_solve(p, q, a, b, cones, solution, settings)`,
   cones zero/nonneg/soc/exp/pow/genpow/psd_triangle; settings%verbose defaults to .true.),
   `cvf_branch_and_bound` (mixed-integer problems over Clarabel relaxations, called by
-  `problem%solve`). DPP: see doc/adding_atoms.md section 4.
+  `problem%solve`), `cvf_complex` (complex expressions `type(cexpr)`: cvxpy's Complex2Real
+  applied when each complex expression is built, so problems stay real; complex constraints
+  `type(cconstraint)` pass their real constraints `%cons` to `problem`). DPP: see
+  doc/adding_atoms.md section 4.
 
 ## Style
 
