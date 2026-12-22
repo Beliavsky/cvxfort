@@ -13,6 +13,11 @@ use cvf_atoms_norm
 use cvf_atoms_power
 use cvf_atoms_exp
 use cvf_atoms_psd
+use cvf_atoms_dgp
+use cvf_atoms_dqcp, only: ceil, floor, sign, length, dist_ratio, gen_lambda_max, condition_number
+use cvf_dgp, only: is_log_log_constant, is_log_log_convex, is_log_log_concave, &
+   is_log_log_affine, log_log_curvature, is_dgp, con_is_dgp
+use cvf_dqcp, only: is_quasiconvex, is_quasiconcave, is_quasilinear, is_dqcp, con_is_dqcp
 use cvf_constraint
 use cvf_problem
 use cvf_canon, only: apply_parameters, num_canonicalizations

@@ -11,6 +11,10 @@
 !> warning.  Problems with boolean or integer variables are solved by branch and bound over
 !> Clarabel relaxations (cvf_branch_and_bound).
 !>
+!> Geometric programs (problem%solve(gp=.true.), cvf_dgp) and quasiconvex programs
+!> (problem%solve(qcp=.true.), cvf_dqcp) are solved by the submodules cvf_problem_gp and
+!> cvf_bisection (problem.py's gp and qcp branches, reductions/solvers/bisection.py).
+!>
 !>    type(expr) :: x
 !>    type(problem) :: prob
 !>    x = variable(3, nonneg=.true.)
@@ -78,10 +82,15 @@ type :: problem
    type(problem_data), allocatable :: cache
    integer, allocatable :: cache_key(:)
    logical :: dpp_warned = .false.
+   ! DGP (solve with gp=.true.): the log-log problem, cached (cvf_problem_gp)
+   type(problem), allocatable :: gp_inner
+   integer, allocatable :: gp_vmap(:, :), gp_pmap(:, :), gp_key(:)
 contains
    procedure :: solve => problem_solve
    procedure :: is_dcp => problem_is_dcp
    procedure :: is_dpp => problem_is_dpp
+   procedure :: is_dgp => problem_is_dgp
+   procedure :: is_dqcp => problem_is_dqcp
    procedure :: is_mixed_integer => problem_is_mixed_integer
    procedure :: get_problem_data => problem_get_data
    procedure :: variables => problem_variables
@@ -91,6 +100,40 @@ end type problem
 interface problem
    module procedure new_problem
 end interface problem
+
+! implemented in the submodules cvf_problem_gp and cvf_bisection
+interface
+   !> cvxpy's Problem.is_dgp(dpp)
+   recursive module logical function problem_is_dgp(self, dpp) result(res)
+      class(problem), intent(in) :: self
+      logical, intent(in), optional :: dpp
+   end function problem_is_dgp
+   !> cvxpy's Problem.is_dqcp
+   recursive module logical function problem_is_dqcp(self) result(res)
+      class(problem), intent(in) :: self
+   end function problem_is_dqcp
+   !> solve a DGP problem through its log-log DCP problem
+   recursive module subroutine solve_gp(self, stat, verbose, settings, errmsg, enforce_dpp, &
+      ignore_dpp)
+      class(problem), intent(inout) :: self
+      integer, intent(out), optional :: stat
+      logical, intent(in), optional :: verbose
+      type(clarabel_settings), intent(in), optional :: settings
+      character(len=:), allocatable, intent(out), optional :: errmsg
+      logical, intent(in), optional :: enforce_dpp, ignore_dpp
+   end subroutine solve_gp
+   !> solve a DQCP problem by bisection
+   recursive module subroutine solve_qcp(self, stat, verbose, settings, errmsg, low, high, &
+      eps, max_iters, max_iters_interval_search)
+      class(problem), intent(inout) :: self
+      integer, intent(out), optional :: stat
+      logical, intent(in), optional :: verbose
+      type(clarabel_settings), intent(in), optional :: settings
+      character(len=:), allocatable, intent(out), optional :: errmsg
+      real(kind=dp), intent(in), optional :: low, high, eps
+      integer, intent(in), optional :: max_iters, max_iters_interval_search
+   end subroutine solve_qcp
+end interface
 
 contains
 
@@ -153,9 +196,17 @@ end do
 end function problem_is_dcp
 
 !> cvxpy's Problem.is_dpp('dcp'): DCP under the DPP rules (parameter-affine products of a
-!> parameter-free factor, no parameter where canonicalization needs a value)
-recursive logical function problem_is_dpp(self) result(res)
+!> parameter-free factor, no parameter where canonicalization needs a value); with
+!> context = 'dgp', is_dgp(dpp=.true.)
+recursive logical function problem_is_dpp(self, context) result(res)
 class(problem), intent(in) :: self
+character(len=*), intent(in), optional :: context
+if (present(context)) then
+   if (context == 'dgp' .or. context == 'DGP') then
+      res = problem_is_dgp(self, dpp=.true.)
+      return
+   end if
+end if
 res = problem_is_dcp(self, dpp=.true.)
 end function problem_is_dpp
 
@@ -302,7 +353,13 @@ end subroutine obtain_data
 !> Errors (not DCP, solver failure) stop the program unless stat is present.
 !> Mixed-integer problems are solved by branch and bound (settings bnb).
 !> enforce_dpp, ignore_dpp: as in get_problem_data.
-recursive subroutine problem_solve(self, stat, verbose, settings, errmsg, bnb, enforce_dpp, ignore_dpp)
+!> gp = .true.: solve a geometric program (DGP) through its log-log transformation.
+!> qcp = .true.: solve a quasiconvex program (DQCP, if it is not DCP) by bisection on the
+!> objective value, with the bounds low and high (found if absent), the tolerance eps
+!> (default 1e-6) and at most max_iters (100) bisection steps and
+!> max_iters_interval_search (100) steps to find the interval, as cvxpy's bisect.
+recursive subroutine problem_solve(self, stat, verbose, settings, errmsg, bnb, enforce_dpp, &
+   ignore_dpp, gp, qcp, low, high, eps, max_iters, max_iters_interval_search)
 class(problem), intent(inout) :: self
 integer, intent(out), optional :: stat
 logical, intent(in), optional :: verbose
@@ -310,13 +367,37 @@ type(clarabel_settings), intent(in), optional :: settings
 character(len=:), allocatable, intent(out), optional :: errmsg
 type(bnb_settings), intent(in), optional :: bnb
 logical, intent(in), optional :: enforce_dpp, ignore_dpp
+logical, intent(in), optional :: gp, qcp
+real(kind=dp), intent(in), optional :: low, high, eps
+integer, intent(in), optional :: max_iters, max_iters_interval_search
 type(problem_data) :: data
 type(clarabel_settings) :: set
 type(clarabel_solution) :: sol
 integer :: st
 character(len=:), allocatable :: msg
 integer :: i
+logical :: use_gp, use_qcp
 if (present(stat)) stat = 0
+use_gp = .false.
+if (present(gp)) use_gp = gp
+use_qcp = .false.
+if (present(qcp)) use_qcp = qcp
+if (use_gp .and. use_qcp) then
+   call raise_error(cvf_value_error, 'At most one of `gp` and `qcp` can be True.', stat, &
+      errmsg)
+   return
+end if
+if (use_gp) then
+   call solve_gp(self, stat, verbose, settings, errmsg, enforce_dpp, ignore_dpp)
+   return
+end if
+if (use_qcp) then
+   if (.not. problem_is_dcp(self)) then
+      call solve_qcp(self, stat, verbose, settings, errmsg, low, high, eps, max_iters, &
+         max_iters_interval_search)
+      return
+   end if
+end if
 call obtain_data(self, data, st, msg, enforce_dpp, ignore_dpp)
 if (st /= 0) then
    call raise_error(st, msg, stat, errmsg)

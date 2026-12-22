@@ -77,6 +77,7 @@ type, public :: node_t
    ! leaf attributes
    logical :: nonneg = .false., nonpos = .false., symmetric = .false., psd = .false.
    logical :: nsd = .false., boolean = .false., integral = .false.
+   logical :: pos = .false.  !< positive leaf (cvxpy's pos=True; implies nonneg), for DGP
    real(kind=dp), allocatable :: lb(:, :), ub(:, :) !< bounds, 1 x 1 (scalar) or full shape
    ! caches of the DCP analysis (-1: not computed)
    integer :: c_const = -1, c_cvx = -1, c_ccv = -1, c_sign = -1
@@ -159,7 +160,8 @@ public :: new_node, variable, parameter, constant, set_value, value, value_vec, 
    is_psd_id, is_nsd_id, is_symmetric_id, collect_leaves, leaf_size, has_dim_reducing_attr, &
    kind_name, curvature_name, sign_name, set_leaf_value_internal, constant_data, vecf, &
    expr_of, nrows, ncols, nsize, is_scalar_id, copy_with_args, set_dpp_scope, &
-   dpp_scope_active, has_param_id, is_param_affine_id, is_param_free_id, is_dpp_id
+   dpp_scope_active, has_param_id, is_param_affine_id, is_param_free_id, is_dpp_id, &
+   is_atom_convex_id, is_atom_concave_id
 
 interface constant
    module procedure constant_0, constant_1, constant_2, constant_sp
@@ -212,6 +214,7 @@ b%psd = a%psd
 b%nsd = a%nsd
 b%boolean = a%boolean
 b%integral = a%integral
+b%pos = a%pos
 if (allocated(a%lb)) call move_alloc(a%lb, b%lb)
 if (allocated(a%ub)) call move_alloc(a%ub, b%ub)
 b%c_const = a%c_const
@@ -322,11 +325,13 @@ end function vecf
 
 !> cvxpy's Variable: a (rows x cols) variable (default scalar) with optional attributes;
 !> lb, ub: bounds, of size 1 (the same for all entries) or rows*cols (column-major)
+!> pos: positive variable (cvxpy's pos=True, needed by geometric programs); it is also nonneg
 recursive function variable(rows, cols, name, nonneg, nonpos, symmetric, psd, nsd, boolean, integer, &
-   lb, ub) result(e)
+   lb, ub, pos) result(e)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
 logical, intent(in), optional :: nonneg, nonpos, symmetric, psd, nsd, boolean, integer
+logical, intent(in), optional :: pos
 real(kind=dp), intent(in), optional :: lb(:), ub(:)
 type(expr) :: e
 integer :: m, n, id
@@ -351,6 +356,8 @@ if (present(psd)) pool(id)%psd = psd
 if (present(nsd)) pool(id)%nsd = nsd
 if (present(boolean)) pool(id)%boolean = boolean
 if (present(integer)) pool(id)%integral = integer
+if (present(pos)) pool(id)%pos = pos
+if (pool(id)%pos) pool(id)%nonneg = .true.
 if ((pool(id)%symmetric .or. pool(id)%psd .or. pool(id)%nsd) .and. m /= n) &
    call raise_error(cvf_value_error, 'variable: symmetric/psd/nsd variables must be square')
 if (present(lb)) pool(id)%lb = bound_array(lb, m, n)
@@ -371,11 +378,13 @@ else
 end if
 end function bound_array
 
-!> cvxpy's Parameter: a constant whose value is set with set_value (or %set_value)
-recursive function parameter(rows, cols, name, nonneg, nonpos) result(e)
+!> cvxpy's Parameter: a constant whose value is set with set_value (or %set_value);
+!> pos: positive parameter (cvxpy's pos=True, for DGP), also nonneg
+recursive function parameter(rows, cols, name, nonneg, nonpos, pos) result(e)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
 logical, intent(in), optional :: nonneg, nonpos
+logical, intent(in), optional :: pos
 type(expr) :: e
 integer :: m, n, id
 character(len=24) :: buf
@@ -394,6 +403,8 @@ else
 end if
 if (present(nonneg)) pool(id)%nonneg = nonneg
 if (present(nonpos)) pool(id)%nonpos = nonpos
+if (present(pos)) pool(id)%pos = pos
+if (pool(id)%pos) pool(id)%nonneg = .true.
 e%id = id
 end function parameter
 
@@ -448,6 +459,8 @@ if (pool(id)%kind == k_parameter) then
       call raise_error(cvf_value_error, 'Parameter value must be nonnegative.')
    if (pool(id)%nonpos .and. any(v > 0.0_dp)) &
       call raise_error(cvf_value_error, 'Parameter value must be nonpositive.')
+   if (pool(id)%pos .and. any(v <= 0.0_dp)) &
+      call raise_error(cvf_value_error, 'Parameter value must be positive.')
 end if
 pool(id)%data = v
 end subroutine set_value2
@@ -797,6 +810,18 @@ case default
    res = .true.
 end select
 end function atom_concave
+
+!> cvxpy's is_atom_convex of the node (used by the DQCP rules, cvf_dqcp)
+recursive logical function is_atom_convex_id(id)
+integer, intent(in) :: id
+is_atom_convex_id = atom_convex(id)
+end function is_atom_convex_id
+
+!> cvxpy's is_atom_concave of the node
+recursive logical function is_atom_concave_id(id)
+integer, intent(in) :: id
+is_atom_concave_id = atom_concave(id)
+end function is_atom_concave_id
 
 !> a product is affine if one factor is constant; in a DPP scope also if one factor is
 !> parameter-affine and the other parameter-free (cvxpy's MulExpression.is_atom_convex)
