@@ -71,7 +71,7 @@ k_dotsort = reg('dotsort', always, never, dotsort_incr, dotsort_decr, dotsort_si
    dotsort_numeric)
 call register_canon(k_dotsort, cone=dotsort_canon)
 k_nonneg_wrap = reg('nonneg_wrap', always, always, yes, no, nonneg_sign, wrap_numeric)
-call register_canon(k_nonneg_wrap, cone=wrap_canon)
+call register_canon(k_nonneg_wrap, cone=wrap_canon, affine=.true.)
 end subroutine init_atoms
 
 recursive integer function reg(name, cvx, ccv, incr, decr, sgn, num) result(k)

@@ -1,7 +1,8 @@
 !> The reduction chain from a DCP problem to the conic data of Clarabel, and the inversion of
 !> the solution.  Translated from cvxpy reductions/flip_objective.py, dcp2cone/dcp2cone.py,
-!> canonicalization.py, cvx_attr2constr.py, cone2cone/exact.py (PSD -> SvecPSD, NonPos ->
-!> NonNeg), dcp2cone/cone_matrix_stuffing.py, matrix_stuffing.py, inverse_data.py,
+!> canonicalization.py, subexpr_cache.py, cvx_attr2constr.py, cone2cone/exact.py (PSD ->
+!> SvecPSD, NonPos -> NonNeg), dcp2cone/cone_matrix_stuffing.py, matrix_stuffing.py,
+!> inverse_data.py,
 !> solvers/conic_solvers/conic_solver.py (format_constraints, apply) and clarabel_conif.py.
 !>
 !> The steps reproduce cvxpy's chain for solver=CLARABEL, so that the variable order, the
@@ -13,6 +14,10 @@
 !> CvxAttr2Constr needs no copy of the expression trees: a variable with a symmetric attribute
 !> is mapped by the coefficient backend to its upper triangle, and the other attributes only
 !> add constraints.
+!>
+!> Dcp2Cone canonicalizes structurally identical subtrees once (cvxpy's subexpression cache,
+!> see expr_key and canon_tree): log(x) written twice, or min(y) in the objective and inside
+!> ptp(y) in a constraint, share one auxiliary variable and its constraints.
 !>
 !> Canonicalizers of nonlinear atoms are registered with register_canon (see
 !> doc/adding_atoms.md): canon(id, args, out, cons) receives the node and its canonicalized
@@ -27,6 +32,7 @@
 !> without canonicalizing again.  Without dpp the parameters are evaluated (cvxpy's
 !> EvalParams) and the tensors have only slice 0.
 module cvf_canon
+use, intrinsic :: iso_fortran_env, only: int64
 use cvf_kinds, only: dp, nan, raise_error, cvf_value_error, cvf_type_error, &
    cvf_not_implemented, pos_inf, neg_inf
 use cvf_sparse, only: csc_matrix, csc_from_triplets, csc_to_dense, csc_nnz
@@ -57,7 +63,29 @@ end interface
 type :: canon_entry
    procedure(canon_fn), pointer, nopass :: cone => null() !< Dcp2Cone canonicalizer
    procedure(canon_fn), pointer, nopass :: quad => null() !< quadratic-objective canonicalizer
+   logical :: affine = .false.  !< an affine atom (not in cvxpy's CANON_METHODS)
 end type canon_entry
+
+!> a structural signature (cvxpy's subexpr_cache Signature) as integer words
+type :: sig_t
+   integer(int64), allocatable :: s(:)
+end type sig_t
+
+!> per-apply state of the subexpression cache of Dcp2Cone (cvxpy's StructuralKeyCache,
+!> cse_cache and affine_above_relevant_cache)
+type :: cse_state
+   logical :: quad_obj = .false.          !< quadratic objective (Dcp2Cone's quad_obj)
+   logical :: dpp = .false.               !< parameters kept symbolic
+   integer, allocatable :: ekey(:)        !< structural key of each node (0: not built)
+   integer, allocatable :: rel(:)         !< affine_above relevance (-1 unknown, 0, 1)
+   integer :: nkeys = 0                   !< number of interned signatures
+   type(sig_t), allocatable :: sigs(:)    !< signature of each key
+   integer(int64), allocatable :: hsh(:)  !< hash of each signature
+   integer, allocatable :: next(:)        !< hash chains
+   integer, allocatable :: head(:)        !< hash buckets (a power of two)
+   integer, allocatable :: out(:, :)      !< canonical node of (key, slot), 0 if none;
+                                          !< slot 0/1: affine_above, 2: independent of it
+end type cse_state
 
 type(canon_entry), allocatable, save :: canon_table(:)
 logical, save :: canon_params = .false.   !< canonicalize constant subtrees with parameters
@@ -99,10 +127,13 @@ end type problem_data
 contains
 
 !> register the canonicalizers of atom kind (cone: always; quad: when the atom is in the
-!> affine head of a quadratic objective)
-recursive subroutine register_canon(kind, cone, quad)
+!> affine head of a quadratic objective).  affine: the atom is affine for Dcp2Cone (cvxpy
+!> canonicalizes it by copying it with its canonicalized arguments, which inherit
+!> affine_above); cone then gives that copy.
+recursive subroutine register_canon(kind, cone, quad, affine)
 integer, intent(in) :: kind
 procedure(canon_fn), optional :: cone, quad
+logical, intent(in), optional :: affine
 type(canon_entry), allocatable :: tmp(:)
 integer :: i
 i = kind - k_first_atom + 1
@@ -115,6 +146,7 @@ if (size(canon_table) < i) then
 end if
 if (present(cone)) canon_table(i)%cone => cone
 if (present(quad)) canon_table(i)%quad => quad
+if (present(affine)) canon_table(i)%affine = affine
 end subroutine register_canon
 
 recursive subroutine push(list, n, v)
@@ -134,15 +166,282 @@ end subroutine push
 
 ! ================================ Dcp2Cone ===============================================
 
-!> canonicalize the tree of node id; affine_above: the path to the root is affine
-recursive subroutine canon_tree(id, affine_above, quad_obj, cache, out, cons, ncons)
+! ======================= structural subexpression cache (subexpr_cache.py) ================
+
+!> start the per-apply cache state of build_problem_data
+recursive subroutine cse_init(st, quad_obj, dpp)
+type(cse_state), intent(out) :: st
+logical, intent(in) :: quad_obj, dpp
+integer :: nb
+st%quad_obj = quad_obj
+st%dpp = dpp
+allocate (st%ekey(max(npool, 16)), st%rel(max(npool, 16)))
+st%ekey = 0
+st%rel = -1
+nb = 1024
+do while (nb < 2*npool)
+   nb = 2*nb
+end do
+allocate (st%head(0:nb - 1), st%sigs(64), st%hsh(64), st%next(64), st%out(64, 0:2))
+st%head = 0
+st%out = 0
+st%nkeys = 0
+end subroutine cse_init
+
+!> make room for node id in the per-node arrays
+recursive subroutine cse_grow_nodes(st, id)
+type(cse_state), intent(inout) :: st
 integer, intent(in) :: id
-logical, intent(in) :: affine_above, quad_obj
-integer, intent(inout) :: cache(:, 0:)
+integer, allocatable :: t1(:), t2(:)
+integer :: n
+n = size(st%ekey)
+if (id <= n) return
+allocate (t1(max(2*n, id)), t2(max(2*n, id)))
+t1 = 0
+t2 = -1
+t1(1:n) = st%ekey
+t2(1:n) = st%rel
+call move_alloc(t1, st%ekey)
+call move_alloc(t2, st%rel)
+end subroutine cse_grow_nodes
+
+!> hash of a signature (polynomial modulo the prime 2^31 - 1 of 31-bit folded words)
+recursive integer(int64) function sig_hash(s) result(h)
+integer(int64), intent(in) :: s(:)
+integer(int64), parameter :: p = 2147483647_int64, mask = 2147483647_int64
+integer(int64) :: v
+integer :: i
+h = 17_int64
+do i = 1, size(s)
+   v = iand(ieor(s(i), shiftr(s(i), 31)), mask)
+   h = mod(h*1000003_int64 + v, p)
+end do
+end function sig_hash
+
+!> the compact key of a signature (cvxpy's StructuralKeyCache.intern_signature)
+recursive integer function intern_signature(st, s) result(key)
+type(cse_state), intent(inout) :: st
+integer(int64), intent(in) :: s(:)
+integer(int64) :: h
+integer :: b, n
+type(sig_t), allocatable :: ts(:)
+integer(int64), allocatable :: th(:)
+integer, allocatable :: tn(:), to(:, :)
+h = sig_hash(s)
+b = int(iand(h, int(size(st%head) - 1, int64)))
+key = st%head(b)
+do while (key > 0)
+   if (st%hsh(key) == h) then
+      if (size(st%sigs(key)%s) == size(s)) then
+         if (all(st%sigs(key)%s == s)) return
+      end if
+   end if
+   key = st%next(key)
+end do
+n = size(st%sigs)
+if (st%nkeys == n) then
+   allocate (ts(2*n), th(2*n), tn(2*n), to(2*n, 0:2))
+   ts(1:n) = st%sigs
+   th(1:n) = st%hsh
+   tn(1:n) = st%next
+   to = 0
+   to(1:n, :) = st%out
+   call move_alloc(ts, st%sigs)
+   call move_alloc(th, st%hsh)
+   call move_alloc(tn, st%next)
+   call move_alloc(to, st%out)
+end if
+st%nkeys = st%nkeys + 1
+key = st%nkeys
+st%sigs(key)%s = s
+st%hsh(key) = h
+st%next(key) = st%head(b)
+st%head(b) = key
+end function intern_signature
+
+!> signature words of a dense array: shape and the bits of the values in column-major order
+!> (cvxpy's ("const-val", shape, dtype, tobytes()))
+recursive function dense_sig(tag, a) result(s)
+integer, intent(in) :: tag
+real(kind=dp), intent(in) :: a(:, :)
+integer(int64), allocatable :: s(:)
+s = [int(tag, int64), int(size(a, 1), int64), int(size(a, 2), int64), &
+   transfer(reshape(a, [size(a)]), 0_int64, size(a))]
+end function dense_sig
+
+!> signature words of a sparse matrix: shape, pattern and the bits of the values
+recursive function sparse_sig(tag, a) result(s)
+integer, intent(in) :: tag
+type(csc_matrix), intent(in) :: a
+integer(int64), allocatable :: s(:)
+integer :: nz
+nz = csc_nnz(a)
+s = [int(tag, int64), int(a%m, int64), int(a%n, int64), int(nz, int64)]
+if (allocated(a%colptr)) s = [s, int(a%colptr, int64)]
+if (nz > 0) s = [s, int(a%rowval(1:nz), int64), transfer(a%nzval(1:nz), 0_int64, nz)]
+end function sparse_sig
+
+!> structural key of the subtree of node id (cvxpy's expr_key): equal keys exactly when the
+!> subtrees have the same node kinds, shapes, atom data and leaves.  Variables are keyed by
+!> their id, parameters by their id when they stay symbolic (DPP) and otherwise by their
+!> value (cvxpy's EvalParams turns them into constants first), dense constants by value
+!> (cvxpy keys small constants by value and large ones by their source array; a Fortran array
+!> is copied into the node, so equal values stand for the same source), sparse constants by
+!> value up to 64 stored entries and otherwise by node id.  Atom nodes are keyed by kind,
+!> shape, data (ipar, rpar, sdata) and the keys of their arguments.
+recursive integer function expr_key(st, id) result(key)
+type(cse_state), intent(inout) :: st
+integer, intent(in) :: id
+integer(int64), allocatable :: s(:)
+integer, allocatable :: args(:), ck(:)
+integer :: k, i
+integer, parameter :: max_hash_size = 64
+call cse_grow_nodes(st, id)
+if (st%ekey(id) > 0) then
+   key = st%ekey(id)
+   return
+end if
+k = pool(id)%kind
+select case (k)
+case (k_variable)
+   s = [1_int64, int(pool(id)%leaf_id, int64)]
+case (k_parameter)
+   if (st%dpp .or. .not. allocated(pool(id)%data)) then
+      s = [2_int64, int(pool(id)%leaf_id, int64)]
+   else
+      s = dense_sig(3, pool(id)%data)
+   end if
+case (k_constant)
+   if (pool(id)%sparse) then
+      if (csc_nnz(pool(id)%sdata) <= max_hash_size) then
+         s = sparse_sig(4, pool(id)%sdata)
+      else
+         s = [5_int64, int(id, int64)]
+      end if
+   else
+      s = dense_sig(3, pool(id)%data)
+   end if
+case default
+   args = pool(id)%args
+   allocate (ck(size(args)))
+   do i = 1, size(args)
+      ck(i) = expr_key(st, args(i))
+   end do
+   s = [6_int64, int(k, int64), int(pool(id)%rows, int64), int(pool(id)%cols, int64)]
+   if (allocated(pool(id)%ipar)) then
+      s = [s, int(size(pool(id)%ipar), int64), int(pool(id)%ipar, int64)]
+   else
+      s = [s, -1_int64]
+   end if
+   if (allocated(pool(id)%rpar)) then
+      s = [s, int(size(pool(id)%rpar), int64), &
+         transfer(pool(id)%rpar, 0_int64, size(pool(id)%rpar))]
+   else
+      s = [s, -1_int64]
+   end if
+   if (allocated(pool(id)%sdata%colptr)) then
+      s = [s, sparse_sig(7, pool(id)%sdata)]
+   else
+      s = [s, -1_int64]
+   end if
+   if (allocated(pool(id)%data)) then
+      s = [s, dense_sig(8, pool(id)%data)]
+   else
+      s = [s, -1_int64]
+   end if
+   s = [s, int(size(ck), int64), int(ck, int64)]
+end select
+key = intern_signature(st, s)
+st%ekey(id) = key
+end function expr_key
+
+!> canon_table entry of an atom kind (0 when none)
+recursive integer function canon_index(k) result(i)
+integer, intent(in) :: k
+i = k - k_first_atom + 1
+if (i < 1) then
+   i = 0
+else if (.not. allocated(canon_table)) then
+   i = 0
+else if (i > size(canon_table)) then
+   i = 0
+end if
+end function canon_index
+
+!> is kind k affine for Dcp2Cone (not in CANON_METHODS: its arguments inherit affine_above)
+recursive logical function affine_kind(k) result(aff)
+integer, intent(in) :: k
+integer :: i
+if (k < k_first_atom) then
+   aff = k /= k_cumsum
+else
+   i = canon_index(k)
+   aff = .false.
+   if (i > 0) aff = canon_table(i)%affine
+end if
+end function affine_kind
+
+!> whether the canonicalization of node id depends on affine_above (cvxpy's
+!> Dcp2Cone._affine_above_relevant): a quadratic-objective canonicalizer could fire in the
+!> node or below it through affine nodes only
+recursive logical function affine_above_relevant(st, id) result(rel)
+type(cse_state), intent(inout) :: st
+integer, intent(in) :: id
+integer, allocatable :: args(:)
+integer :: k, i
+rel = .false.
+if (.not. st%quad_obj) return
+call cse_grow_nodes(st, id)
+if (st%rel(id) >= 0) then
+   rel = st%rel(id) == 1
+   return
+end if
+k = pool(id)%kind
+i = canon_index(k)
+if (i > 0) then
+   if (associated(canon_table(i)%quad)) rel = .true.
+end if
+if (.not. rel .and. affine_kind(k)) then
+   args = pool(id)%args
+   do i = 1, size(args)
+      if (affine_above_relevant(st, args(i))) then
+         rel = .true.
+         exit
+      end if
+   end do
+end if
+st%rel(id) = merge(1, 0, rel)
+end function affine_above_relevant
+
+!> the cache key of node id (cvxpy's Dcp2Cone._make_cache_key): its structural key and the
+!> slot affine_above (0 or 1) when the result depends on it, else 2 (cvxpy's None)
+recursive subroutine make_cache_key(st, id, affine_above, key, slot)
+type(cse_state), intent(inout) :: st
+integer, intent(in) :: id
+logical, intent(in) :: affine_above
+integer, intent(out) :: key, slot
+key = expr_key(st, id)
+if (affine_above_relevant(st, id)) then
+   slot = merge(1, 0, affine_above)
+else
+   slot = 2
+end if
+end subroutine make_cache_key
+
+! ================================ Dcp2Cone ===============================================
+
+!> canonicalize the tree of node id; affine_above: the path to the root is affine.
+!> Structurally identical subtrees are canonicalized once (cvxpy's CSE cache of
+!> Dcp2Cone.canonicalize_tree): a later occurrence reuses the canonical expression of the
+!> first one and adds no constraints.
+recursive subroutine canon_tree(id, affine_above, st, out, cons, ncons)
+integer, intent(in) :: id
+logical, intent(in) :: affine_above
+type(cse_state), intent(inout) :: st
 integer, intent(out) :: out
 integer, allocatable, intent(inout) :: cons(:)
 integer, intent(inout) :: ncons
-integer :: k, na, i, ai, slot
+integer :: k, na, i, ai, slot, key
 integer, allocatable :: args(:), newargs(:)
 logical :: changed, aff
 type(expr), allocatable :: ea(:)
@@ -162,30 +461,27 @@ if (is_constant_id(id)) then
       return
    end if
 end if
-slot = merge(1, 0, affine_above)
-if (id <= size(cache, 1)) then
-   if (cache(id, slot) > 0) then
-      out = cache(id, slot)
-      return
-   end if
+call make_cache_key(st, id, affine_above, key, slot)
+if (st%out(key, slot) > 0) then
+   out = st%out(key, slot)
+   return
 end if
-aff = k < k_first_atom .and. k /= k_cumsum
+aff = affine_kind(k)
 args = pool(id)%args
 na = size(args)
 allocate (newargs(na))
 changed = .false.
 do i = 1, na
-   call canon_tree(args(i), aff .and. affine_above, quad_obj, cache, ai, cons, ncons)
+   call canon_tree(args(i), aff .and. affine_above, st, ai, cons, ncons)
    newargs(i) = ai
    if (ai /= args(i)) changed = .true.
 end do
 if (k >= k_first_atom) then
    allocate (ea(na))
    ea%id = newargs
-   i = k - k_first_atom + 1
-   if (.not. allocated(canon_table)) call no_canon(k)
-   if (i > size(canon_table)) call no_canon(k)
-   if (quad_obj .and. affine_above .and. associated(canon_table(i)%quad)) then
+   i = canon_index(k)
+   if (i == 0) call no_canon(k)
+   if (st%quad_obj .and. affine_above .and. associated(canon_table(i)%quad)) then
       call canon_table(i)%quad(id, ea, o, c)
    else if (associated(canon_table(i)%cone)) then
       call canon_table(i)%cone(id, ea, o, c)
@@ -205,7 +501,7 @@ else if (changed) then
 else
    out = id
 end if
-if (id <= size(cache, 1)) cache(id, slot) = out
+st%out(key, slot) = out
 end subroutine canon_tree
 
 !> cvxpy's cumsum_canon: Y with Y(2:) - Y(:-1) == X(2:) and Y(1) == X(1) along the axis
@@ -270,7 +566,8 @@ character(len=:), allocatable, intent(out), optional :: errmsg
 logical, intent(in), optional :: dpp, allow_integer
 logical :: use_dpp, allow_int
 integer :: np
-integer, allocatable :: cache(:, :), c1(:), c2(:), user_c1(:), vars(:), fin(:), lowered(:)
+type(cse_state) :: st
+integer, allocatable :: c1(:), c2(:), user_c1(:), vars(:), fin(:), lowered(:)
 integer, allocatable :: order(:), pos(:)
 logical, allocatable :: seen(:)
 integer :: n1, n2, nv, i, j, obj_c, id, nattr, nf, grp
@@ -313,13 +610,12 @@ quad_obj = has_quadratic_term_id(o%id)
 data%quad_obj = quad_obj
 
 ! Dcp2Cone: objective first, then each constraint as aux + [canonical]
-allocate (cache(npool, 0:1))
-cache = 0
+call cse_init(st, quad_obj, use_dpp)
 n1 = 0
-call canon_tree(o%id, .true., quad_obj, cache, obj_c, c1, n1)
+call canon_tree(o%id, .true., st, obj_c, c1, n1)
 allocate (user_c1(size(cons)))
 do i = 1, size(cons)
-   call canon_constraint(cons(i)%id, quad_obj, cache, c1, n1, id)
+   call canon_constraint(cons(i)%id, st, c1, n1, id)
    call push(c1, n1, id)
    user_c1(i) = n1
 end do
@@ -542,10 +838,9 @@ end subroutine check_no_integer
 
 !> canonicalize the arguments of constraint cid (aux constraints are appended to cons) and
 !> return the canonical constraint
-recursive subroutine canon_constraint(cid, quad_obj, cache, cons, ncons, out)
+recursive subroutine canon_constraint(cid, st, cons, ncons, out)
 integer, intent(in) :: cid
-logical, intent(in) :: quad_obj
-integer, intent(inout) :: cache(:, 0:)
+type(cse_state), intent(inout) :: st
 integer, allocatable, intent(inout) :: cons(:)
 integer, intent(inout) :: ncons
 integer, intent(out) :: out
@@ -557,7 +852,7 @@ args = cpool(cid)%args
 allocate (newargs(size(args)))
 changed = .false.
 do i = 1, size(args)
-   call canon_tree(args(i), .false., quad_obj, cache, ai, cons, ncons)
+   call canon_tree(args(i), .false., st, ai, cons, ncons)
    newargs(i) = ai
    if (ai /= args(i)) changed = .true.
 end do
