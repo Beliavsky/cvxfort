@@ -11,6 +11,8 @@ use cvf_power_tools, only: fraction, frac, gm_constrs, fracify
 use cvf_atoms_pwl
 use cvf_atoms_norm
 use cvf_atoms_power
+use cvf_atoms_exp
+use cvf_atoms_psd
 use cvf_constraint
 use cvf_complex
 use cvf_problem

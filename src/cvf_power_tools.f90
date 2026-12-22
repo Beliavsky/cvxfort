@@ -48,7 +48,7 @@ end if
 end function gcd16
 
 !> the fraction n/d reduced to lowest terms (128-bit input)
-function make16(n, d) result(f)
+recursive function make16(n, d) result(f)
 integer(kind=i16), intent(in) :: n, d
 type(fraction) :: f
 integer(kind=i16) :: g, nn, dd
@@ -71,7 +71,7 @@ f%den = int(dd, i8)
 end function make16
 
 !> the fraction n/d (Python's Fraction(n, d))
-function frac(n, d) result(f)
+recursive function frac(n, d) result(f)
 integer, intent(in) :: n
 integer, intent(in), optional :: d
 type(fraction) :: f
@@ -82,7 +82,7 @@ f = make16(int(n, i16), dd)
 end function frac
 
 !> the exact value of a double as num/den (128-bit), Python's Fraction(float)
-subroutine exact16(x, n, d)
+recursive subroutine exact16(x, n, d)
 real(kind=dp), intent(in) :: x
 integer(kind=i16), intent(out) :: n, d
 integer :: e
@@ -111,7 +111,7 @@ end if
 end subroutine exact16
 
 !> the exact value of a double (fails if it does not fit 64 bits)
-function frac_of_real(x) result(f)
+recursive function frac_of_real(x) result(f)
 real(kind=dp), intent(in) :: x
 type(fraction) :: f
 integer(kind=i16) :: n, d
@@ -120,7 +120,7 @@ f = make16(n, d)
 end function frac_of_real
 
 !> Python's Fraction.limit_denominator applied to the exact n/d (d > 0, lowest terms)
-function limit16(n0, d0, max_den) result(f)
+recursive function limit16(n0, d0, max_den) result(f)
 integer(kind=i16), intent(in) :: n0, d0
 integer, intent(in) :: max_den
 type(fraction) :: f
@@ -165,7 +165,7 @@ if (modulo(a, b) /= 0 .and. ((a < 0) .neqv. (b < 0))) floor_div = floor_div - 1
 end function floor_div
 
 !> Fraction(x).limit_denominator(max_den) for a double x
-function frac_limit_real(x, max_den) result(f)
+recursive function frac_limit_real(x, max_den) result(f)
 real(kind=dp), intent(in) :: x
 integer, intent(in) :: max_den
 type(fraction) :: f
@@ -175,7 +175,7 @@ f = limit16(n, d, max_den)
 end function frac_limit_real
 
 !> f.limit_denominator(max_den)
-function frac_limit(f0, max_den) result(f)
+recursive function frac_limit(f0, max_den) result(f)
 type(fraction), intent(in) :: f0
 integer, intent(in) :: max_den
 type(fraction) :: f
@@ -187,25 +187,25 @@ type(fraction), intent(in) :: f
 frac_to_real = real(f%num, dp)/real(f%den, dp)
 end function frac_to_real
 
-function frac_add(a, b) result(f)
+recursive function frac_add(a, b) result(f)
 type(fraction), intent(in) :: a, b
 type(fraction) :: f
 f = make16(int(a%num, i16)*b%den + int(b%num, i16)*a%den, int(a%den, i16)*b%den)
 end function frac_add
 
-function frac_sub(a, b) result(f)
+recursive function frac_sub(a, b) result(f)
 type(fraction), intent(in) :: a, b
 type(fraction) :: f
 f = make16(int(a%num, i16)*b%den - int(b%num, i16)*a%den, int(a%den, i16)*b%den)
 end function frac_sub
 
-function frac_mul(a, b) result(f)
+recursive function frac_mul(a, b) result(f)
 type(fraction), intent(in) :: a, b
 type(fraction) :: f
 f = make16(int(a%num, i16)*b%num, int(a%den, i16)*b%den)
 end function frac_mul
 
-function frac_div(a, b) result(f)
+recursive function frac_div(a, b) result(f)
 type(fraction), intent(in) :: a, b
 type(fraction) :: f
 f = make16(int(a%num, i16)*b%den, int(a%den, i16)*b%num)
@@ -245,7 +245,7 @@ end function next_pow2
 
 !> cvxpy's pow_high (p > 1): the approximation p_used of p, and the weights w = (1/p_used,
 !> 1 - 1/p_used) of x <= t^(1/p) 1^(1-1/p).  approx = .false. keeps p (as an exact fraction).
-subroutine pow_high(p, max_den, approx, p_used, w)
+recursive subroutine pow_high(p, max_den, approx, p_used, w)
 real(kind=dp), intent(in) :: p
 integer, intent(in) :: max_den
 logical, intent(in) :: approx
@@ -267,7 +267,7 @@ end if
 end subroutine pow_high
 
 !> cvxpy's pow_mid (0 < p < 1): t <= x^p 1^(1-p), weights (p, 1 - p)
-subroutine pow_mid(p, max_den, approx, p_used, w)
+recursive subroutine pow_mid(p, max_den, approx, p_used, w)
 real(kind=dp), intent(in) :: p
 integer, intent(in) :: max_den
 logical, intent(in) :: approx
@@ -283,7 +283,7 @@ w = [p_used, frac_sub(frac(1), p_used)]
 end subroutine pow_mid
 
 !> cvxpy's pow_neg (p < 0): 1 <= x^(p/(p-1)) t^(-1/(p-1)), weights (p/(p-1), -1/(p-1))
-subroutine pow_neg(p, max_den, approx, p_used, w)
+recursive subroutine pow_neg(p, max_den, approx, p_used, w)
 real(kind=dp), intent(in) :: p
 integer, intent(in) :: max_den
 logical, intent(in) :: approx
@@ -309,7 +309,7 @@ end subroutine pow_neg
 !> denominators at most max_den (rounded up to a power of 2).  If integer is .true. the
 !> entries of a are integers (Python ints): w = a/sum(a) exactly.  Otherwise each a_i/sum(a)
 !> is approximated by limit_denominator, or by make_frac when those do not sum to 1.
-function fracify(a, max_den, integer) result(w)
+recursive function fracify(a, max_den, integer) result(w)
 real(kind=dp), intent(in) :: a(:)
 integer, intent(in) :: max_den
 logical, intent(in) :: integer
@@ -343,7 +343,7 @@ if (maxval(wd%den) > md) call raise_error(cvf_value_error, &
 end function fracify
 
 !> cvxpy's make_frac: a/sum(a) approximated by fractions with denominator exactly denom
-function make_frac(a, denom) result(w)
+recursive function make_frac(a, denom) result(w)
 real(kind=dp), intent(in) :: a(:)
 integer(kind=i8), intent(in) :: denom
 type(fraction), allocatable :: w(:)
@@ -406,7 +406,7 @@ end function dyad_completion
 
 !> cvxpy's split of a dyadic weight vector (numerators over the common denominator den):
 !> child1 + child2 = 2 w; no children for a unit vector
-subroutine split(w, den, c1, c2, leaf)
+recursive subroutine split(w, den, c1, c2, leaf)
 integer(kind=i8), intent(in) :: w(:), den
 integer(kind=i8), intent(out) :: c1(size(w)), c2(size(w))
 logical, intent(out) :: leaf
@@ -432,7 +432,7 @@ call raise_error(cvf_value_error, 'split: something wrong with the dyadic weight
 end subroutine split
 
 !> one 3-d SOC per entry: t <= sqrt(x y), as SOC(x + y, [x - y; 2 t]) (cvxpy's gm)
-type(constraint) function gm(t, x, y) result(c)
+recursive type(constraint) function gm(t, x, y) result(c)
 type(expr), intent(in) :: t, x, y
 integer :: n
 n = nsize(t)
@@ -441,7 +441,7 @@ c = soc(reshape(x + y, [n, 1]), vstack([reshape(x - y, [1, n]), &
 end function gm
 
 !> cvxpy's powcone_constrs: PowCone3D(x_1, x_2, t, alpha)
-function powcone_constrs(t, x_list, alpha) result(cons)
+recursive function powcone_constrs(t, x_list, alpha) result(cons)
 type(expr), intent(in) :: t, x_list(:)
 real(kind=dp), intent(in) :: alpha
 type(constraint), allocatable :: cons(:)
@@ -452,7 +452,7 @@ end function powcone_constrs
 !> vector of fractions summing to 1.  The dyadic completion of p adds dummy entries equal to
 !> t; every internal node of the decomposition tree other than the root and the leaves gets
 !> a new variable of the shape of t.
-function gm_constrs(t, x_list, p) result(cons)
+recursive function gm_constrs(t, x_list, p) result(cons)
 type(expr), intent(in) :: t, x_list(:)
 type(fraction), intent(in) :: p(:)
 type(constraint), allocatable :: cons(:)
@@ -528,7 +528,7 @@ if (size(x_list) == 1) cons = [cons, t == x_list(1)]
 
 contains
 
-   integer function find_or_add(v) result(k)
+   recursive integer function find_or_add(v) result(k)
    integer(kind=i8), intent(in) :: v(:)
    integer(kind=i8), allocatable :: tk(:, :), tkid(:, :)
    logical, allocatable :: tl(:)
@@ -549,7 +549,7 @@ contains
    k = nk
    end function find_or_add
 
-   subroutine node_expr(k)
+   recursive subroutine node_expr(k)
    integer, intent(in) :: k
    if (has_dv(k)) return
    dv(k) = variable(nrows(t), ncols(t))

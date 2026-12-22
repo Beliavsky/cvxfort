@@ -40,7 +40,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 type(atom_rules) :: r
 if (k_norm1 > 0) return
 r = atom_rules()
@@ -69,31 +69,31 @@ k_pnorm = register_atom(r)
 call register_canon(k_pnorm, cone=pnorm_canon)
 end subroutine init_atoms
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-logical function arg_nonneg(id, i)
+recursive logical function arg_nonneg(id, i)
 integer, intent(in) :: id, i
 arg_nonneg = is_nonneg_id(pool(id)%args(1))
 if (.false.) arg_nonneg = i > 0
 end function arg_nonneg
 
-logical function arg_nonpos(id, i)
+recursive logical function arg_nonpos(id, i)
 integer, intent(in) :: id, i
 arg_nonpos = is_nonpos_id(pool(id)%args(1))
 if (.false.) arg_nonpos = i > 0
 end function arg_nonpos
 
-subroutine nonneg_sign(id, nn, np)
+recursive subroutine nonneg_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -101,7 +101,7 @@ np = .false.
 if (.false.) nn = id > 0
 end subroutine nonneg_sign
 
-type(expr) function axis_atom(kind, x, dim, keepdims, ipar, rpar) result(e)
+recursive type(expr) function axis_atom(kind, x, dim, keepdims, ipar, rpar) result(e)
 integer, intent(in) :: kind
 type(expr), intent(in) :: x
 integer, intent(in) :: dim
@@ -124,7 +124,7 @@ end if
 end function axis_atom
 
 !> the p-norm of each fiber of a along dim (0: all entries) as cvxpy's numeric
-function fiber_norms(a, dim, rows, cols, p) result(v)
+recursive function fiber_norms(a, dim, rows, cols, p) result(v)
 real(kind=dp), intent(in) :: a(:, :)
 integer, intent(in) :: dim, rows, cols
 real(kind=dp), intent(in) :: p
@@ -147,7 +147,7 @@ case default
 end select
 v = reshape(r, [rows, cols])
 contains
-   real(kind=dp) function pn(x)
+   recursive real(kind=dp) function pn(x)
    real(kind=dp), intent(in) :: x(:)
    if (p == pos_inf()) then
       pn = maxval(abs(x))
@@ -168,7 +168,7 @@ end function fiber_norms
 ! ================================ norm1 / norm_inf =======================================
 
 !> sum of the absolute values of the entries, or along dim (1: columns, 2: rows)
-type(expr) function norm1(x, dim, keepdims) result(e)
+recursive type(expr) function norm1(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -177,7 +177,7 @@ e = axis_atom(k_norm1, x, reduce_dim(x, dim), keepdims)
 end function norm1
 
 !> largest absolute value of the entries, or along dim
-type(expr) function norm_inf(x, dim, keepdims) result(e)
+recursive type(expr) function norm_inf(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -185,14 +185,14 @@ call init_atoms()
 e = axis_atom(k_norm_inf, x, reduce_dim(x, dim), keepdims)
 end function norm_inf
 
-function norm1_numeric(id, vals) result(v)
+recursive function norm1_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
 v = fiber_norms(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, 1.0_dp)
 end function norm1_numeric
 
-function norm_inf_numeric(id, vals) result(v)
+recursive function norm_inf_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -200,7 +200,7 @@ v = fiber_norms(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, pos_i
 end function norm_inf_numeric
 
 !> cvxpy's norm1_canon: sum(abs_canon(x), axis)
-subroutine norm1_canon(id, args, out, cons)
+recursive subroutine norm1_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -219,7 +219,7 @@ end if
 end subroutine norm1_canon
 
 !> cvxpy's norm_inf_canon: t with x <= t, x + t >= 0 (t broadcast)
-subroutine norm_inf_canon(id, args, out, cons)
+recursive subroutine norm_inf_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -240,7 +240,7 @@ end subroutine norm_inf_canon
 !> norm_inf); p < 1 (p /= 0) gives a concave function of x >= 0.  dim (p = 2 only): of each
 !> column (1) or row (2).  approx (default .true.): rational approximation of p with
 !> denominators up to max_denom (default 1024) and SOC constraints; .false.: power cones.
-type(expr) function pnorm(x, p, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function pnorm(x, p, dim, keepdims, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p
 integer, intent(in), optional :: dim, max_denom
@@ -282,41 +282,41 @@ end function pnorm
 
 !> the Euclidean norm (cvxpy's norm2): of a vector, or along dim; a matrix without dim
 !> would be the spectral norm (sigma_max), not translated here
-type(expr) function norm2_e(x, dim) result(e)
+recursive type(expr) function norm2_e(x, dim) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 e = norm_r(x, 2.0_dp, dim)
 end function norm2_e
 
 !> the p used by the atom (the approximated p of PnormApprox)
-real(kind=dp) function p_of(id)
+recursive real(kind=dp) function p_of(id)
 integer, intent(in) :: id
 p_of = pool(id)%rpar(1)
 end function p_of
 
-logical function pnorm_convex(id)
+recursive logical function pnorm_convex(id)
 integer, intent(in) :: id
 pnorm_convex = p_of(id) > 1.0_dp
 end function pnorm_convex
 
-logical function pnorm_concave(id)
+recursive logical function pnorm_concave(id)
 integer, intent(in) :: id
 pnorm_concave = p_of(id) < 1.0_dp
 end function pnorm_concave
 
-logical function pnorm_incr(id, i)
+recursive logical function pnorm_incr(id, i)
 integer, intent(in) :: id, i
 pnorm_incr = p_of(id) < 1.0_dp .or. (p_of(id) > 1.0_dp .and. is_nonneg_id(pool(id)%args(1)))
 if (.false.) pnorm_incr = i > 0
 end function pnorm_incr
 
-logical function pnorm_decr(id, i)
+recursive logical function pnorm_decr(id, i)
 integer, intent(in) :: id, i
 pnorm_decr = p_of(id) > 1.0_dp .and. is_nonpos_id(pool(id)%args(1))
 if (.false.) pnorm_decr = i > 0
 end function pnorm_decr
 
-function pnorm_numeric(id, vals) result(v)
+recursive function pnorm_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -324,7 +324,7 @@ v = fiber_norms(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, p_of(
 end function pnorm_numeric
 
 !> cvxpy's pnorm_approx_canon / pnorm_exact_canon
-subroutine pnorm_canon(id, args, out, cons)
+recursive subroutine pnorm_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -390,7 +390,7 @@ end subroutine pnorm_canon
 !> norm1, norm_inf); for a matrix without dim the induced 1-norm (max column sum, p = 1) and
 !> inf-norm (max row sum, p = +inf).  The spectral norm (p = 2 of a matrix) is not
 !> translated (sigma_max).
-type(expr) function norm_r(x, p, dim, keepdims) result(e)
+recursive type(expr) function norm_r(x, p, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p
 integer, intent(in), optional :: dim
@@ -418,7 +418,7 @@ end if
 end function norm_r
 
 !> norm(x, 'fro'), norm(x, 'inf'), norm(x, 'nuc') (the nuclear norm is not translated here)
-type(expr) function norm_c(x, p, dim, keepdims) result(e)
+recursive type(expr) function norm_c(x, p, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 character(len=*), intent(in) :: p
 integer, intent(in), optional :: dim
@@ -440,7 +440,7 @@ end function norm_c
 
 !> cvxpy's mixed_norm(X, p, q) = norm(norm(X, p, axis=1), q): the q-norm of the p-norms of
 !> the rows of X
-type(expr) function mixed_norm(x, p, q) result(e)
+recursive type(expr) function mixed_norm(x, p, q) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in), optional :: p, q
 real(kind=dp) :: pp, qq
@@ -455,14 +455,14 @@ end function mixed_norm
 
 !> total variation of a vector (sum of |x(i+1) - x(i)|) or of a matrix (sum of the
 !> Euclidean norms of the discrete gradients), cvxpy's tv
-type(expr) function tv_e(x) result(e)
+recursive type(expr) function tv_e(x) result(e)
 type(expr), intent(in) :: x
 e = tv_list([x])
 end function tv_e
 
 !> total variation of several matrices of the same shape (cvxpy's tv(value, *args)): the
 !> gradients of all of them enter each norm
-type(expr) function tv_list(list) result(e)
+recursive type(expr) function tv_list(list) result(e)
 type(expr), intent(in) :: list(:)
 type(expr), allocatable :: diffs(:)
 type(expr) :: x
@@ -488,7 +488,7 @@ e = sum(norm_r(vstack(diffs), 2.0_dp, dim=1))
 end function tv_list
 
 !> x(2:) - x(1:n-1) of a vector
-type(expr) function vec_diff(x) result(e)
+recursive type(expr) function vec_diff(x) result(e)
 type(expr), intent(in) :: x
 integer :: n, i
 n = nsize(x)

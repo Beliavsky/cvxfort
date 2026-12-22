@@ -32,7 +32,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 type(atom_rules) :: r
 if (k_qol > 0) return
 r = atom_rules()
@@ -61,19 +61,19 @@ k_qf = register_atom(r)
 call register_canon(k_qf, cone=qf_cone_canon, quad=qf_quad_canon)
 end subroutine init_atoms
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-subroutine nonneg_sign(id, nn, np)
+recursive subroutine nonneg_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -84,7 +84,7 @@ end subroutine nonneg_sign
 ! ================================ quad_over_lin ==========================================
 
 !> sum of squares of the entries of x divided by the scalar y (convex for y > 0)
-type(expr) function quad_over_lin_ee(x, y) result(e)
+recursive type(expr) function quad_over_lin_ee(x, y) result(e)
 type(expr), intent(in) :: x, y
 call init_atoms()
 if (nsize(y) /= 1) call raise_error(cvf_value_error, &
@@ -92,36 +92,36 @@ if (nsize(y) /= 1) call raise_error(cvf_value_error, &
 e%id = new_node(k_qol, 1, 1, args=[x%id, y%id])
 end function quad_over_lin_ee
 
-type(expr) function quad_over_lin_er0(x, y) result(e)
+recursive type(expr) function quad_over_lin_er0(x, y) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: y
 e = quad_over_lin_ee(x, constant(y))
 end function quad_over_lin_er0
 
 !> sum of squares of the entries (cvxpy's sum_squares = quad_over_lin(x, 1))
-type(expr) function sum_squares(x) result(e)
+recursive type(expr) function sum_squares(x) result(e)
 type(expr), intent(in) :: x
 e = quad_over_lin_ee(x, constant(1.0_dp))
 end function sum_squares
 
 !> convex; in a DPP scope only when y is parameter-free (cvxpy's quad_over_lin)
-logical function qol_convex(id)
+recursive logical function qol_convex(id)
 integer, intent(in) :: id
 qol_convex = .true.
 if (dpp_scope_active()) qol_convex = is_param_free_id(pool(id)%args(2))
 end function qol_convex
 
-logical function qol_incr(id, i)
+recursive logical function qol_incr(id, i)
 integer, intent(in) :: id, i
 qol_incr = i == 1 .and. is_nonneg_id(pool(id)%args(1))
 end function qol_incr
 
-logical function qol_decr(id, i)
+recursive logical function qol_decr(id, i)
 integer, intent(in) :: id, i
 qol_decr = (i == 1 .and. is_nonpos_id(pool(id)%args(1))) .or. i == 2
 end function qol_decr
 
-function qol_numeric(id, vals) result(v)
+recursive function qol_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -130,19 +130,19 @@ v(1, 1) = sum(vals(1)%a**2)/vals(2)%a(1, 1)
 if (.false.) v = id
 end function qol_numeric
 
-logical function qol_quadratic(id)
+recursive logical function qol_quadratic(id)
 integer, intent(in) :: id
 qol_quadratic = is_affine_id(pool(id)%args(1)) .and. is_constant_id(pool(id)%args(2))
 end function qol_quadratic
 
-logical function qol_quad_term(id)
+recursive logical function qol_quad_term(id)
 integer, intent(in) :: id
 qol_quad_term = is_constant_id(pool(id)%args(2))
 end function qol_quad_term
 
 !> SymbolicQuadForm(x, P): x a variable; mode 0: the scalar x'Px, mode 1: elementwise
 !> diag(P) .* x^2 (shape of x); nonneg marks a nonnegative term
-type(expr) function symbolic_quad_form(x, p, mode, nonneg) result(e)
+recursive type(expr) function symbolic_quad_form(x, p, mode, nonneg) result(e)
 type(expr), intent(in) :: x
 type(csc_matrix), intent(in) :: p
 integer, intent(in) :: mode
@@ -158,7 +158,7 @@ end function symbolic_quad_form
 
 !> the quadratic term of x: x itself if a variable without a dimension-reducing attribute,
 !> otherwise a new variable t with the constraint x == t
-subroutine quad_variable(x, t, cons)
+recursive subroutine quad_variable(x, t, cons)
 type(expr), intent(in) :: x
 type(expr), intent(out) :: t
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -172,7 +172,7 @@ end if
 end subroutine quad_variable
 
 !> quadratic path: SymbolicQuadForm(x, I/y) (cone path if y is not constant)
-subroutine qol_quad_canon(id, args, out, cons)
+recursive subroutine qol_quad_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -191,7 +191,7 @@ out = symbolic_quad_form(t, p, 0, y > 0.0_dp)
 end subroutine qol_quad_canon
 
 !> conic path: t with SOC(y + t, [y - t; 2 vec(x)])
-subroutine qol_cone_canon(id, args, out, cons)
+recursive subroutine qol_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -208,7 +208,7 @@ end subroutine qol_cone_canon
 ! ================================ quad_form ==============================================
 
 !> x' P x for a vector x and a constant symmetric matrix P
-type(expr) function quad_form_ee(x, p) result(e)
+recursive type(expr) function quad_form_ee(x, p) result(e)
 type(expr), intent(in) :: x, p
 call init_atoms()
 if (.not. is_constant_id(p%id)) call raise_error(cvf_value_error, &
@@ -220,40 +220,40 @@ if (.not. is_symmetric_id(p%id)) call raise_error(cvf_value_error, &
 e%id = new_node(k_qf, 1, 1, args=[x%id, p%id])
 end function quad_form_ee
 
-type(expr) function quad_form_er2(x, p) result(e)
+recursive type(expr) function quad_form_er2(x, p) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p(:, :)
 e = quad_form_ee(x, constant(p))
 end function quad_form_er2
 
-logical function qf_convex(id)
+recursive logical function qf_convex(id)
 integer, intent(in) :: id
 qf_convex = is_constant_id(pool(id)%args(2)) .and. is_psd_id(pool(id)%args(2))
 end function qf_convex
 
-logical function qf_concave(id)
+recursive logical function qf_concave(id)
 integer, intent(in) :: id
 qf_concave = is_constant_id(pool(id)%args(2)) .and. is_nsd_id(pool(id)%args(2))
 end function qf_concave
 
-logical function qf_incr(id, i)
+recursive logical function qf_incr(id, i)
 integer, intent(in) :: id, i
 qf_incr = i == 1 .and. is_nonneg_id(pool(id)%args(1)) .and. is_nonneg_id(pool(id)%args(2))
 end function qf_incr
 
-logical function qf_decr(id, i)
+recursive logical function qf_decr(id, i)
 integer, intent(in) :: id, i
 qf_decr = i == 1 .and. is_nonpos_id(pool(id)%args(1)) .and. is_nonneg_id(pool(id)%args(2))
 end function qf_decr
 
-subroutine qf_sign(id, nn, np)
+recursive subroutine qf_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = is_psd_id(pool(id)%args(2))
 np = is_nsd_id(pool(id)%args(2))
 end subroutine qf_sign
 
-function qf_numeric(id, vals) result(v)
+recursive function qf_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -264,7 +264,7 @@ v(1, 1) = dot_product(x, matmul(vals(2)%a, x))
 if (.false.) v = id
 end function qf_numeric
 
-subroutine qf_quad_canon(id, args, out, cons)
+recursive subroutine qf_quad_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -279,7 +279,7 @@ end subroutine qf_quad_canon
 
 !> conic path (cvxpy's decomp_quad): P = scale (M1 M1' - M2 M2'), x'Px =
 !> scale sum_squares(M1' x) for P psd, -scale sum_squares(M2' x) for P nsd
-subroutine qf_cone_canon(id, args, out, cons)
+recursive subroutine qf_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out

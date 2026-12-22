@@ -94,27 +94,27 @@ end interface problem
 
 contains
 
-type(objective) function minimize(e) result(o)
+recursive type(objective) function minimize(e) result(o)
 type(expr), intent(in) :: e
 if (nsize(e) /= 1) call raise_error(cvf_value_error, 'The objective must resolve to a scalar.')
 o%sense = 1
 o%e = e
 end function minimize
 
-type(objective) function maximize(e) result(o)
+recursive type(objective) function maximize(e) result(o)
 type(expr), intent(in) :: e
 if (nsize(e) /= 1) call raise_error(cvf_value_error, 'The objective must resolve to a scalar.')
 o%sense = -1
 o%e = e
 end function maximize
 
-real(kind=dp) function objective_value(self) result(v)
+recursive real(kind=dp) function objective_value(self) result(v)
 class(objective), intent(in) :: self
 v = value_scalar(self%e)
 end function objective_value
 
 !> problem(objective, constraints)
-type(problem) function new_problem(obj, constraints) result(p)
+recursive type(problem) function new_problem(obj, constraints) result(p)
 type(objective), intent(in) :: obj
 type(constraint), intent(in), optional :: constraints(:)
 p%obj = obj
@@ -154,13 +154,13 @@ end function problem_is_dcp
 
 !> cvxpy's Problem.is_dpp('dcp'): DCP under the DPP rules (parameter-affine products of a
 !> parameter-free factor, no parameter where canonicalization needs a value)
-logical function problem_is_dpp(self) result(res)
+recursive logical function problem_is_dpp(self) result(res)
 class(problem), intent(in) :: self
 res = problem_is_dcp(self, dpp=.true.)
 end function problem_is_dpp
 
 !> the problem has boolean or integer variables
-logical function problem_is_mixed_integer(self) result(res)
+recursive logical function problem_is_mixed_integer(self) result(res)
 class(problem), intent(in) :: self
 type(expr), allocatable :: v(:)
 integer :: i
@@ -172,20 +172,20 @@ end do
 end function problem_is_mixed_integer
 
 !> the parameters of the problem: those of the objective, then of the constraints
-function problem_parameters(self) result(pars)
+recursive function problem_parameters(self) result(pars)
 class(problem), intent(in) :: self
 type(expr), allocatable :: pars(:)
 pars = problem_leaves(self, k_parameter)
 end function problem_parameters
 
 !> the variables of the problem: those of the objective, then of the constraints
-function problem_variables(self) result(vars)
+recursive function problem_variables(self) result(vars)
 class(problem), intent(in) :: self
 type(expr), allocatable :: vars(:)
 vars = problem_leaves(self, k_variable)
 end function problem_variables
 
-function problem_leaves(self, kind) result(vars)
+recursive function problem_leaves(self, kind) result(vars)
 class(problem), intent(in) :: self
 integer, intent(in) :: kind
 type(expr), allocatable :: vars(:)
@@ -213,7 +213,7 @@ end function problem_leaves
 !> mixed-integer problem they are the data of the continuous relaxation.
 !> enforce_dpp: error for a parametrized problem that is not DPP; ignore_dpp: treat a DPP
 !> problem as non-DPP (no caching, parameters evaluated).
-subroutine problem_get_data(self, data, stat, errmsg, enforce_dpp, ignore_dpp)
+recursive subroutine problem_get_data(self, data, stat, errmsg, enforce_dpp, ignore_dpp)
 class(problem), intent(inout) :: self
 type(problem_data), intent(out) :: data
 integer, intent(out), optional :: stat
@@ -223,7 +223,7 @@ call obtain_data(self, data, stat, errmsg, enforce_dpp, ignore_dpp)
 end subroutine problem_get_data
 
 !> the key of the cache: the sense, objective and constraints
-function problem_key(self) result(key)
+recursive function problem_key(self) result(key)
 class(problem), intent(in) :: self
 integer, allocatable :: key(:)
 key = [self%obj%sense, self%obj%e%id, self%constraints%id]
@@ -231,7 +231,7 @@ end function problem_key
 
 !> the Clarabel data for the current parameter values, from the cache when the problem is
 !> DPP (cvxpy's Problem.get_problem_data with its _cache and param_prog)
-subroutine obtain_data(self, data, stat, errmsg, enforce_dpp, ignore_dpp)
+recursive subroutine obtain_data(self, data, stat, errmsg, enforce_dpp, ignore_dpp)
 class(problem), intent(inout) :: self
 type(problem_data), intent(out) :: data
 integer, intent(out), optional :: stat
@@ -302,7 +302,7 @@ end subroutine obtain_data
 !> Errors (not DCP, solver failure) stop the program unless stat is present.
 !> Mixed-integer problems are solved by branch and bound (settings bnb).
 !> enforce_dpp, ignore_dpp: as in get_problem_data.
-subroutine problem_solve(self, stat, verbose, settings, errmsg, bnb, enforce_dpp, ignore_dpp)
+recursive subroutine problem_solve(self, stat, verbose, settings, errmsg, bnb, enforce_dpp, ignore_dpp)
 class(problem), intent(inout) :: self
 integer, intent(out), optional :: stat
 logical, intent(in), optional :: verbose
@@ -381,7 +381,7 @@ end subroutine problem_solve
 !> cvxpy's (optimal, infeasible, unbounded, user_limit when a node or time limit stops the
 !> search, with the best solution found if any; _inaccurate when relaxations were inaccurate).
 !> Dual values are not available (cleared), as in cvxpy for mixed-integer problems.
-subroutine solve_mip(self, data, set, bnb, stat, errmsg)
+recursive subroutine solve_mip(self, data, set, bnb, stat, errmsg)
 class(problem), intent(inout) :: self
 type(problem_data), intent(in) :: data
 type(clarabel_settings), intent(in) :: set
@@ -468,7 +468,7 @@ else
 end if
 end subroutine solve_mip
 
-function bound_vec(b, sz) result(v)
+recursive function bound_vec(b, sz) result(v)
 real(kind=dp), intent(in) :: b(:, :)
 integer, intent(in) :: sz
 real(kind=dp), allocatable :: v(:)
@@ -481,7 +481,7 @@ end if
 end function bound_vec
 
 !> a problem without variables (cvxpy's ConstantSolver)
-subroutine solve_constant(self)
+recursive subroutine solve_constant(self)
 class(problem), intent(inout) :: self
 integer :: i
 logical :: feasible

@@ -113,17 +113,17 @@ contains
 end type expr
 
 abstract interface
-   logical function node_pred(id)
+   recursive logical function node_pred(id)
       integer, intent(in) :: id
    end function node_pred
-   logical function node_arg_pred(id, i)
+   recursive logical function node_arg_pred(id, i)
       integer, intent(in) :: id, i
    end function node_arg_pred
-   subroutine node_sign(id, nonneg, nonpos)
+   recursive subroutine node_sign(id, nonneg, nonpos)
       integer, intent(in) :: id
       logical, intent(out) :: nonneg, nonpos
    end subroutine node_sign
-   function node_numeric(id, vals) result(v)
+   recursive function node_numeric(id, vals) result(v)
       import :: dp, dense_array
       integer, intent(in) :: id
       type(dense_array), intent(in) :: vals(:)
@@ -173,7 +173,7 @@ contains
 
 ! ================================ pool ===================================================
 
-subroutine ensure_capacity(n)
+recursive subroutine ensure_capacity(n)
 integer, intent(in) :: n
 type(node_t), allocatable :: tmp(:)
 integer :: newsize, i
@@ -187,7 +187,7 @@ end do
 call move_alloc(tmp, pool)
 end subroutine ensure_capacity
 
-subroutine move_node(a, b)
+recursive subroutine move_node(a, b)
 type(node_t), intent(inout) :: a
 type(node_t), intent(inout) :: b
 b%kind = a%kind
@@ -225,7 +225,7 @@ b%c_param = a%c_param
 end subroutine move_node
 
 !> create a node and return its id; all inputs are copied before the pool may grow
-integer function new_node(kind, rows, cols, args, ipar, rpar, data, sdata) result(id)
+recursive integer function new_node(kind, rows, cols, args, ipar, rpar, data, sdata) result(id)
 integer, intent(in) :: kind, rows, cols
 integer, intent(in), optional :: args(:), ipar(:)
 real(kind=dp), intent(in), optional :: rpar(:), data(:, :)
@@ -264,7 +264,7 @@ if (has_s) pool(id)%sdata = s
 end function new_node
 
 !> a copy of node id (same kind, shape and data) with other arguments
-integer function copy_with_args(id, args) result(nid)
+recursive integer function copy_with_args(id, args) result(nid)
 integer, intent(in) :: id
 integer, intent(in) :: args(:)
 integer :: k, m, n
@@ -288,12 +288,12 @@ end function copy_with_args
 
 !> forget all expressions and constraints' expressions (handles become invalid);
 !> registered atoms are kept
-subroutine reset_expressions()
+recursive subroutine reset_expressions()
 npool = 0
 end subroutine reset_expressions
 
 !> register a nonlinear atom; returns its kind
-integer function register_atom(rules) result(kind)
+recursive integer function register_atom(rules) result(kind)
 type(atom_rules), intent(in) :: rules
 type(atom_rules), allocatable :: tmp(:)
 if (.not. allocated(atom_table)) allocate (atom_table(16))
@@ -307,12 +307,12 @@ atom_table(natoms) = rules
 kind = k_first_atom + natoms - 1
 end function register_atom
 
-type(expr) function expr_of(id) result(e)
+recursive type(expr) function expr_of(id) result(e)
 integer, intent(in) :: id
 e%id = id
 end function expr_of
 
-pure function vecf(a) result(v)
+recursive pure function vecf(a) result(v)
 real(kind=dp), intent(in) :: a(:, :)
 real(kind=dp), allocatable :: v(:)
 v = reshape(a, [size(a)])
@@ -322,7 +322,7 @@ end function vecf
 
 !> cvxpy's Variable: a (rows x cols) variable (default scalar) with optional attributes;
 !> lb, ub: bounds, of size 1 (the same for all entries) or rows*cols (column-major)
-function variable(rows, cols, name, nonneg, nonpos, symmetric, psd, nsd, boolean, integer, &
+recursive function variable(rows, cols, name, nonneg, nonpos, symmetric, psd, nsd, boolean, integer, &
    lb, ub) result(e)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
@@ -358,7 +358,7 @@ if (present(ub)) pool(id)%ub = bound_array(ub, m, n)
 e%id = id
 end function variable
 
-function bound_array(b, m, n) result(a)
+recursive function bound_array(b, m, n) result(a)
 real(kind=dp), intent(in) :: b(:)
 integer, intent(in) :: m, n
 real(kind=dp), allocatable :: a(:, :)
@@ -372,7 +372,7 @@ end if
 end function bound_array
 
 !> cvxpy's Parameter: a constant whose value is set with set_value (or %set_value)
-function parameter(rows, cols, name, nonneg, nonpos) result(e)
+recursive function parameter(rows, cols, name, nonneg, nonpos) result(e)
 integer, intent(in), optional :: rows, cols
 character(len=*), intent(in), optional :: name
 logical, intent(in), optional :: nonneg, nonpos
@@ -397,30 +397,30 @@ if (present(nonpos)) pool(id)%nonpos = nonpos
 e%id = id
 end function parameter
 
-type(expr) function constant_0(x) result(e)
+recursive type(expr) function constant_0(x) result(e)
 real(kind=dp), intent(in) :: x
 e%id = new_node(k_constant, 1, 1, data=reshape([x], [1, 1]))
 end function constant_0
 
 !> a vector constant is a column (n x 1)
-type(expr) function constant_1(x) result(e)
+recursive type(expr) function constant_1(x) result(e)
 real(kind=dp), intent(in) :: x(:)
 e%id = new_node(k_constant, size(x), 1, data=reshape(x, [size(x), 1]))
 end function constant_1
 
-type(expr) function constant_2(x) result(e)
+recursive type(expr) function constant_2(x) result(e)
 real(kind=dp), intent(in) :: x(:, :)
 e%id = new_node(k_constant, size(x, 1), size(x, 2), data=x)
 end function constant_2
 
-type(expr) function constant_sp(x) result(e)
+recursive type(expr) function constant_sp(x) result(e)
 type(csc_matrix), intent(in) :: x
 e%id = new_node(k_constant, x%m, x%n, sdata=x)
 pool(e%id)%sparse = .true.
 end function constant_sp
 
 !> dense data of a constant or parameter node
-function constant_data(id) result(d)
+recursive function constant_data(id) result(d)
 integer, intent(in) :: id
 real(kind=dp), allocatable :: d(:, :)
 if (pool(id)%sparse) then
@@ -434,7 +434,7 @@ end if
 end function constant_data
 
 !> set the value of a parameter (or variable), checking the shape and sign attributes
-subroutine set_value2(e, v)
+recursive subroutine set_value2(e, v)
 type(expr), intent(in) :: e
 real(kind=dp), intent(in) :: v(:, :)
 integer :: id
@@ -452,7 +452,7 @@ end if
 pool(id)%data = v
 end subroutine set_value2
 
-subroutine set_value1(e, v)
+recursive subroutine set_value1(e, v)
 type(expr), intent(in) :: e
 real(kind=dp), intent(in) :: v(:)
 if (size(v) /= pool(e%id)%rows*pool(e%id)%cols) &
@@ -460,14 +460,14 @@ if (size(v) /= pool(e%id)%rows*pool(e%id)%cols) &
 call set_value2(e, reshape(v, [pool(e%id)%rows, pool(e%id)%cols]))
 end subroutine set_value1
 
-subroutine set_value0(e, v)
+recursive subroutine set_value0(e, v)
 type(expr), intent(in) :: e
 real(kind=dp), intent(in) :: v
 call set_value1(e, [v])
 end subroutine set_value0
 
 !> store a value (or deallocate it when absent) without checks: used by the solver
-subroutine set_leaf_value_internal(id, v)
+recursive subroutine set_leaf_value_internal(id, v)
 integer, intent(in) :: id
 real(kind=dp), intent(in), optional :: v(:, :)
 if (present(v)) then
@@ -478,19 +478,19 @@ end if
 end subroutine set_leaf_value_internal
 
 !> numeric value (NaN where a variable or parameter has no value)
-function value(e) result(v)
+recursive function value(e) result(v)
 type(expr), intent(in) :: e
 real(kind=dp), allocatable :: v(:, :)
 v = evaluate(e%id)
 end function value
 
-function value_vec(e) result(v)
+recursive function value_vec(e) result(v)
 type(expr), intent(in) :: e
 real(kind=dp), allocatable :: v(:)
 v = vecf(evaluate(e%id))
 end function value_vec
 
-real(kind=dp) function value_scalar(e) result(v)
+recursive real(kind=dp) function value_scalar(e) result(v)
 type(expr), intent(in) :: e
 real(kind=dp), allocatable :: a(:, :)
 a = evaluate(e%id)
@@ -500,34 +500,34 @@ end function value_scalar
 
 ! ---- shape helpers ----
 
-integer function nrows(e)
+recursive integer function nrows(e)
 type(expr), intent(in) :: e
 nrows = pool(e%id)%rows
 end function nrows
 
-integer function ncols(e)
+recursive integer function ncols(e)
 type(expr), intent(in) :: e
 ncols = pool(e%id)%cols
 end function ncols
 
-integer function nsize(e)
+recursive integer function nsize(e)
 type(expr), intent(in) :: e
 nsize = pool(e%id)%rows*pool(e%id)%cols
 end function nsize
 
-logical function is_scalar_id(id)
+recursive logical function is_scalar_id(id)
 integer, intent(in) :: id
 is_scalar_id = pool(id)%rows == 1 .and. pool(id)%cols == 1
 end function is_scalar_id
 
-subroutine node_shape_check(cond, msg)
+recursive subroutine node_shape_check(cond, msg)
 logical, intent(in) :: cond
 character(len=*), intent(in) :: msg
 if (.not. cond) call raise_error(cvf_value_error, msg)
 end subroutine node_shape_check
 
 !> number of entries of the (reduced) representation of a variable: n(n+1)/2 for symmetric
-integer function leaf_size(id)
+recursive integer function leaf_size(id)
 integer, intent(in) :: id
 if (has_dim_reducing_attr(id)) then
    leaf_size = pool(id)%rows*(pool(id)%rows + 1)/2
@@ -537,7 +537,7 @@ end if
 end function leaf_size
 
 !> symmetric, psd and nsd variables are represented by their upper triangle
-logical function has_dim_reducing_attr(id)
+recursive logical function has_dim_reducing_attr(id)
 integer, intent(in) :: id
 has_dim_reducing_attr = pool(id)%kind == k_variable .and. &
    (pool(id)%symmetric .or. pool(id)%psd .or. pool(id)%nsd)
@@ -637,7 +637,7 @@ pool(id)%c_param = merge(1, 0, res)
 end function has_param_id
 
 !> cvxpy's is_param_free: no parameters in the subtree
-logical function is_param_free_id(id)
+recursive logical function is_param_free_id(id)
 integer, intent(in) :: id
 is_param_free_id = .not. has_param_id(id)
 end function is_param_free_id
@@ -654,17 +654,17 @@ end function is_param_affine_id
 
 !> enter (active = .true.) or leave cvxpy's DPP scope, in which parameters are treated as
 !> affine non-constant leaves by the curvature analysis
-subroutine set_dpp_scope(active)
+recursive subroutine set_dpp_scope(active)
 logical, intent(in) :: active
 dpp_on = active
 end subroutine set_dpp_scope
 
-logical function dpp_scope_active()
+recursive logical function dpp_scope_active()
 dpp_scope_active = dpp_on
 end function dpp_scope_active
 
 !> cvxpy's Expression.is_dpp('dcp'): DCP with the DPP rules
-logical function is_dpp_id(id)
+recursive logical function is_dpp_id(id)
 integer, intent(in) :: id
 logical :: prev
 prev = dpp_on
@@ -673,12 +673,12 @@ is_dpp_id = is_dcp_id(id)
 dpp_on = prev
 end function is_dpp_id
 
-logical function is_affine_id(id)
+recursive logical function is_affine_id(id)
 integer, intent(in) :: id
 is_affine_id = is_convex_id(id) .and. is_concave_id(id)
 end function is_affine_id
 
-logical function is_dcp_id(id)
+recursive logical function is_dcp_id(id)
 integer, intent(in) :: id
 is_dcp_id = is_convex_id(id) .or. is_concave_id(id)
 end function is_dcp_id
@@ -866,12 +866,12 @@ case default
 end select
 end function is_decr_id
 
-logical function is_nonneg_id(id)
+recursive logical function is_nonneg_id(id)
 integer, intent(in) :: id
 is_nonneg_id = iand(sign_of(id), sign_nonneg) /= 0
 end function is_nonneg_id
 
-logical function is_nonpos_id(id)
+recursive logical function is_nonpos_id(id)
 integer, intent(in) :: id
 is_nonpos_id = iand(sign_of(id), sign_nonpos) /= 0
 end function is_nonpos_id
@@ -947,7 +947,7 @@ pool(id)%c_sign = code
 end function sign_of
 
 !> cvxpy's utilities.sign.mul_sign
-subroutine mul_sign(a, b, nn, np)
+recursive subroutine mul_sign(a, b, nn, np)
 integer, intent(in) :: a, b
 logical, intent(out) :: nn, np
 logical :: lnn, lnp, rnn, rnp, lz, rz
@@ -1025,7 +1025,7 @@ end select
 end function has_quadratic_term_id
 
 !> symmetric constant or symmetric/psd/nsd variable (cvxpy's is_symmetric, conservative)
-logical function is_symmetric_id(id)
+recursive logical function is_symmetric_id(id)
 integer, intent(in) :: id
 real(kind=dp), allocatable :: d(:, :)
 is_symmetric_id = .false.
@@ -1043,17 +1043,17 @@ end function is_symmetric_id
 
 !> positive semidefinite: a constant with eigenvalues >= -1e-10 (cvxpy's EIGVAL_TOL) or a
 !> psd variable
-logical function is_psd_id(id)
+recursive logical function is_psd_id(id)
 integer, intent(in) :: id
 is_psd_id = psd_check(id, 1.0_dp)
 end function is_psd_id
 
-logical function is_nsd_id(id)
+recursive logical function is_nsd_id(id)
 integer, intent(in) :: id
 is_nsd_id = psd_check(id, -1.0_dp)
 end function is_nsd_id
 
-logical function psd_check(id, s)
+recursive logical function psd_check(id, s)
 integer, intent(in) :: id
 real(kind=dp), intent(in) :: s
 real(kind=dp), allocatable :: d(:, :), w(:), v(:, :)
@@ -1086,7 +1086,7 @@ end function psd_check
 
 ! ---- names ----
 
-function curvature_name(id) result(s)
+recursive function curvature_name(id) result(s)
 integer, intent(in) :: id
 character(len=:), allocatable :: s
 if (is_constant_id(id)) then
@@ -1102,7 +1102,7 @@ else
 end if
 end function curvature_name
 
-function sign_name(id) result(s)
+recursive function sign_name(id) result(s)
 integer, intent(in) :: id
 character(len=:), allocatable :: s
 select case (sign_of(id))
@@ -1117,7 +1117,7 @@ case default
 end select
 end function sign_name
 
-function kind_name(kind) result(s)
+recursive function kind_name(kind) result(s)
 integer, intent(in) :: kind
 character(len=:), allocatable :: s
 select case (kind)
@@ -1352,7 +1352,7 @@ case default
 end select
 end function evaluate
 
-pure function spread_scalar(x, m, n) result(a)
+recursive pure function spread_scalar(x, m, n) result(a)
 real(kind=dp), intent(in) :: x
 integer, intent(in) :: m, n
 real(kind=dp), allocatable :: a(:, :)
@@ -1362,119 +1362,119 @@ end function spread_scalar
 
 ! ================================ type-bound wrappers ====================================
 
-function tb_value(self) result(v)
+recursive function tb_value(self) result(v)
 class(expr), intent(in) :: self
 real(kind=dp), allocatable :: v(:, :)
 v = evaluate(self%id)
 end function tb_value
 
-function tb_value_vec(self) result(v)
+recursive function tb_value_vec(self) result(v)
 class(expr), intent(in) :: self
 real(kind=dp), allocatable :: v(:)
 v = vecf(evaluate(self%id))
 end function tb_value_vec
 
-real(kind=dp) function tb_value_scalar(self) result(v)
+recursive real(kind=dp) function tb_value_scalar(self) result(v)
 class(expr), intent(in) :: self
 v = value_scalar(expr(self%id))
 end function tb_value_scalar
 
-subroutine tb_set_value0(self, v)
+recursive subroutine tb_set_value0(self, v)
 class(expr), intent(in) :: self
 real(kind=dp), intent(in) :: v
 call set_value0(expr(self%id), v)
 end subroutine tb_set_value0
 
-subroutine tb_set_value1(self, v)
+recursive subroutine tb_set_value1(self, v)
 class(expr), intent(in) :: self
 real(kind=dp), intent(in) :: v(:)
 call set_value1(expr(self%id), v)
 end subroutine tb_set_value1
 
-subroutine tb_set_value2(self, v)
+recursive subroutine tb_set_value2(self, v)
 class(expr), intent(in) :: self
 real(kind=dp), intent(in) :: v(:, :)
 call set_value2(expr(self%id), v)
 end subroutine tb_set_value2
 
-integer function tb_rows(self)
+recursive integer function tb_rows(self)
 class(expr), intent(in) :: self
 tb_rows = pool(self%id)%rows
 end function tb_rows
 
-integer function tb_cols(self)
+recursive integer function tb_cols(self)
 class(expr), intent(in) :: self
 tb_cols = pool(self%id)%cols
 end function tb_cols
 
-integer function tb_size(self)
+recursive integer function tb_size(self)
 class(expr), intent(in) :: self
 tb_size = pool(self%id)%rows*pool(self%id)%cols
 end function tb_size
 
-logical function tb_is_scalar(self)
+recursive logical function tb_is_scalar(self)
 class(expr), intent(in) :: self
 tb_is_scalar = is_scalar_id(self%id)
 end function tb_is_scalar
 
-logical function tb_is_constant(self)
+recursive logical function tb_is_constant(self)
 class(expr), intent(in) :: self
 tb_is_constant = is_constant_id(self%id)
 end function tb_is_constant
 
-logical function tb_is_affine(self)
+recursive logical function tb_is_affine(self)
 class(expr), intent(in) :: self
 tb_is_affine = is_affine_id(self%id)
 end function tb_is_affine
 
-logical function tb_is_convex(self)
+recursive logical function tb_is_convex(self)
 class(expr), intent(in) :: self
 tb_is_convex = is_convex_id(self%id)
 end function tb_is_convex
 
-logical function tb_is_concave(self)
+recursive logical function tb_is_concave(self)
 class(expr), intent(in) :: self
 tb_is_concave = is_concave_id(self%id)
 end function tb_is_concave
 
-logical function tb_is_dcp(self)
+recursive logical function tb_is_dcp(self)
 class(expr), intent(in) :: self
 tb_is_dcp = is_dcp_id(self%id)
 end function tb_is_dcp
 
-logical function tb_is_dpp(self)
+recursive logical function tb_is_dpp(self)
 class(expr), intent(in) :: self
 tb_is_dpp = is_dpp_id(self%id)
 end function tb_is_dpp
 
-logical function tb_is_quadratic(self)
+recursive logical function tb_is_quadratic(self)
 class(expr), intent(in) :: self
 tb_is_quadratic = is_quadratic_id(self%id)
 end function tb_is_quadratic
 
-logical function tb_is_nonneg(self)
+recursive logical function tb_is_nonneg(self)
 class(expr), intent(in) :: self
 tb_is_nonneg = is_nonneg_id(self%id)
 end function tb_is_nonneg
 
-logical function tb_is_nonpos(self)
+recursive logical function tb_is_nonpos(self)
 class(expr), intent(in) :: self
 tb_is_nonpos = is_nonpos_id(self%id)
 end function tb_is_nonpos
 
-function tb_curvature(self) result(s)
+recursive function tb_curvature(self) result(s)
 class(expr), intent(in) :: self
 character(len=:), allocatable :: s
 s = curvature_name(self%id)
 end function tb_curvature
 
-function tb_sign(self) result(s)
+recursive function tb_sign(self) result(s)
 class(expr), intent(in) :: self
 character(len=:), allocatable :: s
 s = sign_name(self%id)
 end function tb_sign
 
-function tb_name(self) result(s)
+recursive function tb_name(self) result(s)
 class(expr), intent(in) :: self
 character(len=:), allocatable :: s
 if (allocated(pool(self%id)%name)) then

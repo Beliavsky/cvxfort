@@ -76,7 +76,7 @@ end interface
 
 contains
 
-subroutine ensure_ccapacity(n)
+recursive subroutine ensure_ccapacity(n)
 integer, intent(in) :: n
 type(con_node), allocatable :: tmp(:)
 if (.not. allocated(cpool)) allocate (cpool(max(256, n)))
@@ -88,7 +88,7 @@ end subroutine ensure_ccapacity
 
 !> create a constraint of the given kind on the expressions args; the dual value has shape
 !> (rows x cols)
-type(constraint) function new_constraint(kind, args, rows, cols, axis, alpha) result(c)
+recursive type(constraint) function new_constraint(kind, args, rows, cols, axis, alpha) result(c)
 integer, intent(in) :: kind
 integer, intent(in) :: args(:)
 integer, intent(in) :: rows, cols
@@ -111,13 +111,13 @@ c%id = id
 end function new_constraint
 
 !> forget all constraints (handles become invalid)
-subroutine reset_constraints()
+recursive subroutine reset_constraints()
 ncpool = 0
 end subroutine reset_constraints
 
 ! ================================ constructors ===========================================
 
-subroutine bshape(a, b, m, n)
+recursive subroutine bshape(a, b, m, n)
 type(expr), intent(in) :: a, b
 integer, intent(out) :: m, n
 if (nrows(a) == nrows(b) .and. ncols(a) == ncols(b)) then
@@ -137,7 +137,7 @@ end if
 end subroutine bshape
 
 !> lhs == rhs
-type(constraint) function equality(lhs, rhs) result(c)
+recursive type(constraint) function equality(lhs, rhs) result(c)
 type(expr), intent(in) :: lhs, rhs
 integer :: m, n
 call bshape(lhs, rhs, m, n)
@@ -145,7 +145,7 @@ c = new_constraint(c_equality, [lhs%id, rhs%id], m, n)
 end function equality
 
 !> lhs <= rhs
-type(constraint) function inequality(lhs, rhs) result(c)
+recursive type(constraint) function inequality(lhs, rhs) result(c)
 type(expr), intent(in) :: lhs, rhs
 integer :: m, n
 call bshape(lhs, rhs, m, n)
@@ -153,19 +153,19 @@ c = new_constraint(c_inequality, [lhs%id, rhs%id], m, n)
 end function inequality
 
 !> x == 0
-type(constraint) function zero(x) result(c)
+recursive type(constraint) function zero(x) result(c)
 type(expr), intent(in) :: x
 c = new_constraint(c_zero, [x%id], nrows(x), ncols(x))
 end function zero
 
 !> x >= 0
-type(constraint) function nonneg(x) result(c)
+recursive type(constraint) function nonneg(x) result(c)
 type(expr), intent(in) :: x
 c = new_constraint(c_nonneg, [x%id], nrows(x), ncols(x))
 end function nonneg
 
 !> x <= 0
-type(constraint) function nonpos(x) result(c)
+recursive type(constraint) function nonpos(x) result(c)
 type(expr), intent(in) :: x
 c = new_constraint(c_nonpos, [x%id], nrows(x), ncols(x))
 end function nonpos
@@ -173,7 +173,7 @@ end function nonpos
 !> second-order cone ||X(:, j)||_2 <= t(j) (axis = 0, the default), or for the rows of X
 !> (axis = 1); t is a scalar or a vector with one entry per cone.  The dual value has shape
 !> (cone size x number of cones): column j is (dual of t(j), dual of the j-th cone of X).
-type(constraint) function soc(t, x, axis) result(c)
+recursive type(constraint) function soc(t, x, axis) result(c)
 type(expr), intent(in) :: t, x
 integer, intent(in), optional :: axis
 integer :: ax, ncones, csize
@@ -192,33 +192,33 @@ c = new_constraint(c_soc, [t%id, x%id], csize, ncones, axis=ax)
 end function soc
 
 !> x is positive semidefinite (cvxpy's x >> 0); x must be square
-type(constraint) function psd_1(x) result(c)
+recursive type(constraint) function psd_1(x) result(c)
 type(expr), intent(in) :: x
 if (nrows(x) /= ncols(x)) call raise_error(cvf_value_error, 'psd: argument must be square')
 c = new_constraint(c_psd, [x%id], nrows(x), ncols(x))
 end function psd_1
 
 !> a - b is positive semidefinite (cvxpy's a >> b)
-type(constraint) function psd_2(a, b) result(c)
+recursive type(constraint) function psd_2(a, b) result(c)
 type(expr), intent(in) :: a, b
 c = psd_1(a - b)
 end function psd_2
 
 !> x is negative semidefinite (cvxpy's x << 0, PSD(0 - x))
-type(constraint) function nsd_1(x) result(c)
+recursive type(constraint) function nsd_1(x) result(c)
 type(expr), intent(in) :: x
 c = psd_1(constant(0.0_dp) - x)
 end function nsd_1
 
 !> a << b: b - a is positive semidefinite
-type(constraint) function nsd_2(a, b) result(c)
+recursive type(constraint) function nsd_2(a, b) result(c)
 type(expr), intent(in) :: a, b
 c = psd_1(b - a)
 end function nsd_2
 
 !> exponential cone, elementwise: y exp(x/y) <= z, y > 0 (closure).  The dual value has
 !> shape (3 x number of cones): row k holds the duals of the k-th argument.
-type(constraint) function expcone(x, y, z) result(c)
+recursive type(constraint) function expcone(x, y, z) result(c)
 type(expr), intent(in) :: x, y, z
 if (nsize(x) /= nsize(y) .or. nsize(x) /= nsize(z)) &
    call raise_error(cvf_value_error, 'expcone: arguments must have the same size')
@@ -227,7 +227,7 @@ end function expcone
 
 !> 3-d power cone, elementwise: x^alpha y^(1-alpha) >= |z|, x, y >= 0.  Dual value as for
 !> expcone.
-type(constraint) function powcone3d_r0(x, y, z, alpha) result(c)
+recursive type(constraint) function powcone3d_r0(x, y, z, alpha) result(c)
 type(expr), intent(in) :: x, y, z
 real(kind=dp), intent(in) :: alpha
 real(kind=dp), allocatable :: a(:)
@@ -236,7 +236,7 @@ a = alpha
 c = powcone3d_r1(x, y, z, a)
 end function powcone3d_r0
 
-type(constraint) function powcone3d_r1(x, y, z, alpha) result(c)
+recursive type(constraint) function powcone3d_r1(x, y, z, alpha) result(c)
 type(expr), intent(in) :: x, y, z
 real(kind=dp), intent(in) :: alpha(:)
 if (nsize(x) /= nsize(y) .or. nsize(x) /= nsize(z)) &
@@ -251,7 +251,7 @@ end function powcone3d_r1
 ! ================================ properties =============================================
 
 !> cvxpy's Constraint.is_dcp
-logical function con_is_dcp(c)
+recursive logical function con_is_dcp(c)
 type(constraint), intent(in) :: c
 integer :: i
 integer, allocatable :: a(:)
@@ -271,23 +271,23 @@ end select
 end function con_is_dcp
 
 !> number of scalar constraints
-integer function con_size(c)
+recursive integer function con_size(c)
 type(constraint), intent(in) :: c
 con_size = cpool(c%id)%rows*cpool(c%id)%cols
 end function con_size
 
-integer function num_cones(id)
+recursive integer function num_cones(id)
 integer, intent(in) :: id
 num_cones = cpool(id)%cols
 end function num_cones
 
-integer function cone_size_soc(id)
+recursive integer function cone_size_soc(id)
 integer, intent(in) :: id
 cone_size_soc = cpool(id)%rows
 end function cone_size_soc
 
 !> store the dual value (column-major in the constraint's dual shape) or clear it
-subroutine set_dual_internal(id, d)
+recursive subroutine set_dual_internal(id, d)
 integer, intent(in) :: id
 real(kind=dp), intent(in), optional :: d(:)
 if (present(d)) then
@@ -300,7 +300,7 @@ end subroutine set_dual_internal
 !> the dual value (NaN before a solve): the shape of the constraint for Zero, NonNeg, NonPos,
 !> Equality, Inequality and PSD; (cone size x cones) for SOC; (3 x cones) for the exponential
 !> and power cones
-function dual_value(c) result(d)
+recursive function dual_value(c) result(d)
 type(constraint), intent(in) :: c
 real(kind=dp), allocatable :: d(:, :)
 integer :: m, n
@@ -314,192 +314,192 @@ else
 end if
 end function dual_value
 
-function tb_dual_value(self) result(d)
+recursive function tb_dual_value(self) result(d)
 class(constraint), intent(in) :: self
 real(kind=dp), allocatable :: d(:, :)
 d = dual_value(constraint(self%id))
 end function tb_dual_value
 
-function tb_dual_vec(self) result(d)
+recursive function tb_dual_vec(self) result(d)
 class(constraint), intent(in) :: self
 real(kind=dp), allocatable :: d(:)
 d = vecf(dual_value(constraint(self%id)))
 end function tb_dual_vec
 
-real(kind=dp) function tb_dual_scalar(self) result(d)
+recursive real(kind=dp) function tb_dual_scalar(self) result(d)
 class(constraint), intent(in) :: self
 real(kind=dp), allocatable :: a(:, :)
 a = dual_value(constraint(self%id))
 d = a(1, 1)
 end function tb_dual_scalar
 
-logical function tb_is_dcp(self)
+recursive logical function tb_is_dcp(self)
 class(constraint), intent(in) :: self
 tb_is_dcp = con_is_dcp(constraint(self%id))
 end function tb_is_dcp
 
-integer function tb_size(self)
+recursive integer function tb_size(self)
 class(constraint), intent(in) :: self
 tb_size = con_size(constraint(self%id))
 end function tb_size
 
 ! ================================ relational operators ===================================
 
-type(constraint) function eq_ee(a, b) result(c)
+recursive type(constraint) function eq_ee(a, b) result(c)
 type(expr), intent(in) :: a, b
 c = equality(a, b)
 end function eq_ee
 
-type(constraint) function eq_er0(a, b) result(c)
+recursive type(constraint) function eq_er0(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 c = equality(a, constant(b))
 end function eq_er0
 
 !> c == x is evaluated by Python as x == c
-type(constraint) function eq_r0e(a, b) result(c)
+recursive type(constraint) function eq_r0e(a, b) result(c)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 c = equality(b, constant(a))
 end function eq_r0e
 
-type(constraint) function eq_er1(a, b) result(c)
+recursive type(constraint) function eq_er1(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 c = equality(a, constant(b))
 end function eq_er1
 
-type(constraint) function eq_r1e(a, b) result(c)
+recursive type(constraint) function eq_r1e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 c = equality(b, constant(a))
 end function eq_r1e
 
-type(constraint) function eq_er2(a, b) result(c)
+recursive type(constraint) function eq_er2(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 c = equality(a, constant(b))
 end function eq_er2
 
-type(constraint) function eq_r2e(a, b) result(c)
+recursive type(constraint) function eq_r2e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 c = equality(b, constant(a))
 end function eq_r2e
 
-type(constraint) function eq_ei0(a, b) result(c)
+recursive type(constraint) function eq_ei0(a, b) result(c)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 c = equality(a, constant(real(b, dp)))
 end function eq_ei0
 
-type(constraint) function eq_i0e(a, b) result(c)
+recursive type(constraint) function eq_i0e(a, b) result(c)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 c = equality(b, constant(real(a, dp)))
 end function eq_i0e
 
-type(constraint) function le_ee(a, b) result(c)
+recursive type(constraint) function le_ee(a, b) result(c)
 type(expr), intent(in) :: a, b
 c = inequality(a, b)
 end function le_ee
 
-type(constraint) function le_er0(a, b) result(c)
+recursive type(constraint) function le_er0(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 c = inequality(a, constant(b))
 end function le_er0
 
-type(constraint) function le_r0e(a, b) result(c)
+recursive type(constraint) function le_r0e(a, b) result(c)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 c = inequality(constant(a), b)
 end function le_r0e
 
-type(constraint) function le_er1(a, b) result(c)
+recursive type(constraint) function le_er1(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 c = inequality(a, constant(b))
 end function le_er1
 
-type(constraint) function le_r1e(a, b) result(c)
+recursive type(constraint) function le_r1e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 c = inequality(constant(a), b)
 end function le_r1e
 
-type(constraint) function le_er2(a, b) result(c)
+recursive type(constraint) function le_er2(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 c = inequality(a, constant(b))
 end function le_er2
 
-type(constraint) function le_r2e(a, b) result(c)
+recursive type(constraint) function le_r2e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 c = inequality(constant(a), b)
 end function le_r2e
 
-type(constraint) function le_ei0(a, b) result(c)
+recursive type(constraint) function le_ei0(a, b) result(c)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 c = inequality(a, constant(real(b, dp)))
 end function le_ei0
 
-type(constraint) function le_i0e(a, b) result(c)
+recursive type(constraint) function le_i0e(a, b) result(c)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 c = inequality(constant(real(a, dp)), b)
 end function le_i0e
 
-type(constraint) function ge_ee(a, b) result(c)
+recursive type(constraint) function ge_ee(a, b) result(c)
 type(expr), intent(in) :: a, b
 c = inequality(b, a)
 end function ge_ee
 
-type(constraint) function ge_er0(a, b) result(c)
+recursive type(constraint) function ge_er0(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 c = inequality(constant(b), a)
 end function ge_er0
 
-type(constraint) function ge_r0e(a, b) result(c)
+recursive type(constraint) function ge_r0e(a, b) result(c)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 c = inequality(b, constant(a))
 end function ge_r0e
 
-type(constraint) function ge_er1(a, b) result(c)
+recursive type(constraint) function ge_er1(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 c = inequality(constant(b), a)
 end function ge_er1
 
-type(constraint) function ge_r1e(a, b) result(c)
+recursive type(constraint) function ge_r1e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 c = inequality(b, constant(a))
 end function ge_r1e
 
-type(constraint) function ge_er2(a, b) result(c)
+recursive type(constraint) function ge_er2(a, b) result(c)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 c = inequality(constant(b), a)
 end function ge_er2
 
-type(constraint) function ge_r2e(a, b) result(c)
+recursive type(constraint) function ge_r2e(a, b) result(c)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 c = inequality(b, constant(a))
 end function ge_r2e
 
-type(constraint) function ge_ei0(a, b) result(c)
+recursive type(constraint) function ge_ei0(a, b) result(c)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 c = inequality(constant(real(b, dp)), a)
 end function ge_ei0
 
-type(constraint) function ge_i0e(a, b) result(c)
+recursive type(constraint) function ge_i0e(a, b) result(c)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 c = inequality(b, constant(real(a, dp)))

@@ -72,17 +72,17 @@ end interface
 
 contains
 
-type(expr) function as_expr_r0(x) result(e)
+recursive type(expr) function as_expr_r0(x) result(e)
 real(kind=dp), intent(in) :: x
 e = constant(x)
 end function as_expr_r0
 
-type(expr) function as_expr_r1(x) result(e)
+recursive type(expr) function as_expr_r1(x) result(e)
 real(kind=dp), intent(in) :: x(:)
 e = constant(x)
 end function as_expr_r1
 
-type(expr) function as_expr_r2(x) result(e)
+recursive type(expr) function as_expr_r2(x) result(e)
 real(kind=dp), intent(in) :: x(:, :)
 e = constant(x)
 end function as_expr_r2
@@ -90,7 +90,7 @@ end function as_expr_r2
 ! ================================ addition ===============================================
 
 !> broadcast shape of two operands (equal shapes, or one of them scalar)
-subroutine broadcast_shape(a, b, m, n, op)
+recursive subroutine broadcast_shape(a, b, m, n, op)
 type(expr), intent(in) :: a, b
 integer, intent(out) :: m, n
 character(len=*), intent(in) :: op
@@ -111,7 +111,7 @@ else
 end if
 end subroutine broadcast_shape
 
-function dims(a) result(s)
+recursive function dims(a) result(s)
 type(expr), intent(in) :: a
 character(len=:), allocatable :: s
 character(len=32) :: buf
@@ -120,7 +120,7 @@ s = trim(buf)
 end function dims
 
 !> AddExpression: nested sums are flattened as in cvxpy
-type(expr) function add(a, b) result(e)
+recursive type(expr) function add(a, b) result(e)
 type(expr), intent(in) :: a, b
 integer :: m, n
 integer, allocatable :: args(:)
@@ -129,7 +129,7 @@ args = [terms(a), terms(b)]
 e%id = new_node(k_add, m, n, args=args)
 end function add
 
-function terms(a) result(t)
+recursive function terms(a) result(t)
 type(expr), intent(in) :: a
 integer, allocatable :: t(:)
 if (pool(a%id)%kind == k_add) then
@@ -139,118 +139,118 @@ else
 end if
 end function terms
 
-type(expr) function uplus(a) result(e)
+recursive type(expr) function uplus(a) result(e)
 type(expr), intent(in) :: a
 e = a
 end function uplus
 
-type(expr) function neg(a) result(e)
+recursive type(expr) function neg(a) result(e)
 type(expr), intent(in) :: a
 e%id = new_node(k_neg, nrows(a), ncols(a), args=[a%id])
 end function neg
 
-type(expr) function add_ee(a, b) result(e)
+recursive type(expr) function add_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = add(a, b)
 end function add_ee
 
-type(expr) function add_er0(a, b) result(e)
+recursive type(expr) function add_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = add(a, constant(b))
 end function add_er0
 
-type(expr) function add_r0e(a, b) result(e)
+recursive type(expr) function add_r0e(a, b) result(e)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 e = add(constant(a), b)
 end function add_r0e
 
-type(expr) function add_er1(a, b) result(e)
+recursive type(expr) function add_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = add(a, constant(b))
 end function add_er1
 
-type(expr) function add_r1e(a, b) result(e)
+recursive type(expr) function add_r1e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 e = add(constant(a), b)
 end function add_r1e
 
-type(expr) function add_er2(a, b) result(e)
+recursive type(expr) function add_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = add(a, constant(b))
 end function add_er2
 
-type(expr) function add_r2e(a, b) result(e)
+recursive type(expr) function add_r2e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 e = add(constant(a), b)
 end function add_r2e
 
-type(expr) function add_ei0(a, b) result(e)
+recursive type(expr) function add_ei0(a, b) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 e = add(a, constant(real(b, dp)))
 end function add_ei0
 
-type(expr) function add_i0e(a, b) result(e)
+recursive type(expr) function add_i0e(a, b) result(e)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 e = add(constant(real(a, dp)), b)
 end function add_i0e
 
 ! a - b = a + (-b), as cvxpy's __sub__
-type(expr) function sub_ee(a, b) result(e)
+recursive type(expr) function sub_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = add(a, neg(b))
 end function sub_ee
 
-type(expr) function sub_er0(a, b) result(e)
+recursive type(expr) function sub_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = add(a, neg(constant(b)))
 end function sub_er0
 
-type(expr) function sub_r0e(a, b) result(e)
+recursive type(expr) function sub_r0e(a, b) result(e)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 e = add(constant(a), neg(b))
 end function sub_r0e
 
-type(expr) function sub_er1(a, b) result(e)
+recursive type(expr) function sub_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = add(a, neg(constant(b)))
 end function sub_er1
 
-type(expr) function sub_r1e(a, b) result(e)
+recursive type(expr) function sub_r1e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 e = add(constant(a), neg(b))
 end function sub_r1e
 
-type(expr) function sub_er2(a, b) result(e)
+recursive type(expr) function sub_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = add(a, neg(constant(b)))
 end function sub_er2
 
-type(expr) function sub_r2e(a, b) result(e)
+recursive type(expr) function sub_r2e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 e = add(constant(a), neg(b))
 end function sub_r2e
 
-type(expr) function sub_ei0(a, b) result(e)
+recursive type(expr) function sub_ei0(a, b) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 e = add(a, neg(constant(real(b, dp))))
 end function sub_ei0
 
-type(expr) function sub_i0e(a, b) result(e)
+recursive type(expr) function sub_i0e(a, b) result(e)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 e = add(constant(real(a, dp)), neg(b))
@@ -259,98 +259,98 @@ end function sub_i0e
 ! ================================ products ===============================================
 
 !> elementwise product (cvxpy's multiply); scalars are broadcast
-type(expr) function multiply(a, b) result(e)
+recursive type(expr) function multiply(a, b) result(e)
 type(expr), intent(in) :: a, b
 integer :: m, n
 call broadcast_shape(a, b, m, n, 'multiply')
 e%id = new_node(k_multiply, m, n, args=[a%id, b%id])
 end function multiply
 
-type(expr) function mul_ee(a, b) result(e)
+recursive type(expr) function mul_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = multiply(a, b)
 end function mul_ee
 
-type(expr) function mul_er0(a, b) result(e)
+recursive type(expr) function mul_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = multiply(a, constant(b))
 end function mul_er0
 
-type(expr) function mul_r0e(a, b) result(e)
+recursive type(expr) function mul_r0e(a, b) result(e)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 e = multiply(constant(a), b)
 end function mul_r0e
 
-type(expr) function mul_er1(a, b) result(e)
+recursive type(expr) function mul_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = multiply(a, constant(b))
 end function mul_er1
 
-type(expr) function mul_r1e(a, b) result(e)
+recursive type(expr) function mul_r1e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 e = multiply(constant(a), b)
 end function mul_r1e
 
-type(expr) function mul_er2(a, b) result(e)
+recursive type(expr) function mul_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = multiply(a, constant(b))
 end function mul_er2
 
-type(expr) function mul_r2e(a, b) result(e)
+recursive type(expr) function mul_r2e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 e = multiply(constant(a), b)
 end function mul_r2e
 
-type(expr) function mul_ei0(a, b) result(e)
+recursive type(expr) function mul_ei0(a, b) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 e = multiply(a, constant(real(b, dp)))
 end function mul_ei0
 
-type(expr) function mul_i0e(a, b) result(e)
+recursive type(expr) function mul_i0e(a, b) result(e)
 integer, intent(in) :: a
 type(expr), intent(in) :: b
 e = multiply(constant(real(a, dp)), b)
 end function mul_i0e
 
 !> elementwise division (cvxpy's DivExpression); the divisor should be constant
-type(expr) function divide(a, b) result(e)
+recursive type(expr) function divide(a, b) result(e)
 type(expr), intent(in) :: a, b
 integer :: m, n
 call broadcast_shape(a, b, m, n, 'division')
 e%id = new_node(k_div, m, n, args=[a%id, b%id])
 end function divide
 
-type(expr) function div_ee(a, b) result(e)
+recursive type(expr) function div_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = divide(a, b)
 end function div_ee
 
-type(expr) function div_er0(a, b) result(e)
+recursive type(expr) function div_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = divide(a, constant(b))
 end function div_er0
 
-type(expr) function div_er1(a, b) result(e)
+recursive type(expr) function div_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = divide(a, constant(b))
 end function div_er1
 
-type(expr) function div_er2(a, b) result(e)
+recursive type(expr) function div_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = divide(a, constant(b))
 end function div_er2
 
-type(expr) function div_ei0(a, b) result(e)
+recursive type(expr) function div_ei0(a, b) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: b
 e = divide(a, constant(real(b, dp)))
@@ -373,38 +373,38 @@ else
 end if
 end function mm
 
-type(expr) function mm_r2e(a, b) result(e)
+recursive type(expr) function mm_r2e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 e = mm(constant(a), b)
 end function mm_r2e
 
-type(expr) function mm_er2(a, b) result(e)
+recursive type(expr) function mm_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = mm(a, constant(b))
 end function mm_er2
 
 !> a vector on the left is a row vector
-type(expr) function mm_r1e(a, b) result(e)
+recursive type(expr) function mm_r1e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 e = mm(constant(reshape(a, [1, size(a)])), b)
 end function mm_r1e
 
-type(expr) function mm_er1(a, b) result(e)
+recursive type(expr) function mm_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = mm(a, constant(b))
 end function mm_er1
 
-type(expr) function mm_spe(a, b) result(e)
+recursive type(expr) function mm_spe(a, b) result(e)
 type(csc_matrix), intent(in) :: a
 type(expr), intent(in) :: b
 e = mm(constant(a), b)
 end function mm_spe
 
-type(expr) function mm_esp(a, b) result(e)
+recursive type(expr) function mm_esp(a, b) result(e)
 type(expr), intent(in) :: a
 type(csc_matrix), intent(in) :: b
 e = mm(a, constant(b))
@@ -413,7 +413,7 @@ end function mm_esp
 ! ================================ indexing ===============================================
 
 !> select entries by column-major linear indices into an (m x n) result
-type(expr) function select_entries(a, lin, m, n) result(e)
+recursive type(expr) function select_entries(a, lin, m, n) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: lin(:), m, n
 if (size(lin) /= m*n) call raise_error(cvf_value_error, 'select_entries: size mismatch')
@@ -425,14 +425,14 @@ e%id = new_node(k_index, m, n, args=[a%id], ipar=lin)
 end function select_entries
 
 !> element i of a vector (or the i-th entry in column-major order)
-type(expr) function index_1(a, i) result(e)
+recursive type(expr) function index_1(a, i) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: i
 e = select_entries(a, [i], 1, 1)
 end function index_1
 
 !> entry (i, j)
-type(expr) function index_2(a, i, j) result(e)
+recursive type(expr) function index_2(a, i, j) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: i, j
 if (i < 1 .or. i > nrows(a) .or. j < 1 .or. j > ncols(a)) &
@@ -441,14 +441,14 @@ e = select_entries(a, [i + (j - 1)*nrows(a)], 1, 1)
 end function index_2
 
 !> entries idx of a vector (column-major linear indices), as a column vector
-type(expr) function index_v(a, idx) result(e)
+recursive type(expr) function index_v(a, idx) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: idx(:)
 e = select_entries(a, idx, size(idx), 1)
 end function index_v
 
 !> the submatrix a(rows, cols), as Fortran's vector subscripts
-type(expr) function index_vv(a, rows, cols) result(e)
+recursive type(expr) function index_vv(a, rows, cols) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: rows(:), cols(:)
 integer, allocatable :: lin(:)
@@ -468,7 +468,7 @@ end function index_vv
 
 !> the block a(r1:r2:rstep, c1:c2:cstep) (all columns by default); for a vector, the
 !> elements r1:r2:rstep (a row vector keeps its orientation)
-type(expr) function slice(a, r1, r2, c1, c2, rstep, cstep) result(e)
+recursive type(expr) function slice(a, r1, r2, c1, c2, rstep, cstep) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: r1, r2
 integer, intent(in), optional :: c1, c2, rstep, cstep
@@ -496,13 +496,13 @@ end function slice
 
 ! ================================ shape atoms ============================================
 
-type(expr) function transpose_e(a) result(e)
+recursive type(expr) function transpose_e(a) result(e)
 type(expr), intent(in) :: a
 e%id = new_node(k_transpose, ncols(a), nrows(a), args=[a%id])
 end function transpose_e
 
 !> reshape in column-major order (cvxpy's reshape with order='F')
-type(expr) function reshape_e(a, shape) result(e)
+recursive type(expr) function reshape_e(a, shape) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: shape(2)
 if (shape(1)*shape(2) /= nsize(a)) &
@@ -511,7 +511,7 @@ e%id = new_node(k_reshape, shape(1), shape(2), args=[a%id])
 end function reshape_e
 
 !> vec: the entries in column-major order as a column
-type(expr) function vec(a) result(e)
+recursive type(expr) function vec(a) result(e)
 type(expr), intent(in) :: a
 e = reshape_e(a, [nsize(a), 1])
 end function vec
@@ -519,7 +519,7 @@ end function vec
 !> sum of all entries, or along dim (1: column sums, cvxpy's axis=0; 2: row sums, axis=1).
 !> The result of a reduction along a dimension is a column vector, or keeps the reduced
 !> dimension as 1 if keepdims.
-type(expr) function sum_e(a, dim, keepdims) result(e)
+recursive type(expr) function sum_e(a, dim, keepdims) result(e)
 type(expr), intent(in) :: a
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -546,7 +546,7 @@ end select
 end function sum_e
 
 !> horizontal concatenation (equal numbers of rows)
-type(expr) function hstack(list) result(e)
+recursive type(expr) function hstack(list) result(e)
 type(expr), intent(in) :: list(:)
 integer :: i, n
 if (size(list) == 0) call raise_error(cvf_value_error, 'hstack: empty list')
@@ -560,7 +560,7 @@ e%id = new_node(k_hstack, nrows(list(1)), n, args=list%id)
 end function hstack
 
 !> vertical concatenation (equal numbers of columns)
-type(expr) function vstack(list) result(e)
+recursive type(expr) function vstack(list) result(e)
 type(expr), intent(in) :: list(:)
 integer :: i, m
 if (size(list) == 0) call raise_error(cvf_value_error, 'vstack: empty list')
@@ -575,7 +575,7 @@ end function vstack
 
 !> block matrix: blocks(i, j) is the block in block row i, block column j (cvxpy's bmat,
 !> vstack of hstacks)
-type(expr) function bmat(blocks) result(e)
+recursive type(expr) function bmat(blocks) result(e)
 type(expr), intent(in) :: blocks(:, :)
 type(expr), allocatable :: rows(:)
 integer :: i
@@ -586,7 +586,7 @@ end do
 e = vstack(rows)
 end function bmat
 
-type(expr) function trace(a) result(e)
+recursive type(expr) function trace(a) result(e)
 type(expr), intent(in) :: a
 if (nrows(a) /= ncols(a)) call raise_error(cvf_value_error, 'trace: argument must be square')
 e%id = new_node(k_trace, 1, 1, args=[a%id])
@@ -594,7 +594,7 @@ end function trace
 
 !> diag of a vector: the matrix with the vector on its k-th diagonal; diag of a square
 !> matrix: its k-th diagonal as a column
-type(expr) function diag(a, k) result(e)
+recursive type(expr) function diag(a, k) result(e)
 type(expr), intent(in) :: a
 integer, intent(in), optional :: k
 integer :: kk, n
@@ -612,7 +612,7 @@ end if
 end function diag
 
 !> strictly upper triangular entries of a square matrix, row by row
-type(expr) function upper_tri(a) result(e)
+recursive type(expr) function upper_tri(a) result(e)
 type(expr), intent(in) :: a
 integer :: n
 if (nrows(a) /= ncols(a)) call raise_error(cvf_value_error, 'upper_tri: must be square')
@@ -621,45 +621,45 @@ e%id = new_node(k_upper_tri, n*(n - 1)/2, 1, args=[a%id])
 end function upper_tri
 
 !> Kronecker product; one of the operands must be constant for the result to be affine
-type(expr) function kron_ee(a, b) result(e)
+recursive type(expr) function kron_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e%id = new_node(k_kron, nrows(a)*nrows(b), ncols(a)*ncols(b), args=[a%id, b%id])
 end function kron_ee
 
-type(expr) function kron_r2e(a, b) result(e)
+recursive type(expr) function kron_r2e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:, :)
 type(expr), intent(in) :: b
 e = kron_ee(constant(a), b)
 end function kron_r2e
 
-type(expr) function kron_er2(a, b) result(e)
+recursive type(expr) function kron_er2(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:, :)
 e = kron_ee(a, constant(b))
 end function kron_er2
 
 !> full 1-d convolution of two vectors (one constant), length m + n - 1
-type(expr) function conv_ee(a, b) result(e)
+recursive type(expr) function conv_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 if (.not. ((nrows(a) == 1 .or. ncols(a) == 1) .and. (nrows(b) == 1 .or. ncols(b) == 1))) &
    call raise_error(cvf_value_error, 'conv: arguments must be vectors')
 e%id = new_node(k_conv, nsize(a) + nsize(b) - 1, 1, args=[a%id, b%id])
 end function conv_ee
 
-type(expr) function conv_r1e(a, b) result(e)
+recursive type(expr) function conv_r1e(a, b) result(e)
 real(kind=dp), intent(in) :: a(:)
 type(expr), intent(in) :: b
 e = conv_ee(constant(a), b)
 end function conv_r1e
 
-type(expr) function conv_er1(a, b) result(e)
+recursive type(expr) function conv_er1(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b(:)
 e = conv_ee(a, constant(b))
 end function conv_er1
 
 !> cumulative sum along dim (1, the default: down each column, cvxpy's axis=0; 2: rows)
-type(expr) function cumsum(a, dim) result(e)
+recursive type(expr) function cumsum(a, dim) result(e)
 type(expr), intent(in) :: a
 integer, intent(in), optional :: dim
 integer :: d
@@ -670,7 +670,7 @@ e%id = new_node(k_cumsum, nrows(a), ncols(a), args=[a%id], ipar=[d])
 end function cumsum
 
 !> a scalar broadcast to a (rows x cols) array
-type(expr) function promote(a, rows, cols) result(e)
+recursive type(expr) function promote(a, rows, cols) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: rows, cols
 if (nsize(a) /= 1) call raise_error(cvf_value_error, 'promote: argument must be scalar')
@@ -679,7 +679,7 @@ end function promote
 
 !> the linear map vec(out) = m * vec(a), out of shape (rows x cols): any affine atom can be
 !> expressed with it
-type(expr) function linear_map(a, m, rows, cols) result(e)
+recursive type(expr) function linear_map(a, m, rows, cols) result(e)
 type(expr), intent(in) :: a
 type(csc_matrix), intent(in) :: m
 integer, intent(in) :: rows, cols
