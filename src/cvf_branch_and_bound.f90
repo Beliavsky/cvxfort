@@ -63,7 +63,7 @@ end type bnb_node
 contains
 
 !> solve min 1/2 x'Px + q'x s.t. A x + s = b, s in cones, x(int_idx) integer in [lb, ub]
-subroutine branch_and_bound(p, q, a, b, cones, int_idx, lb, ub, result, settings, csettings)
+recursive subroutine branch_and_bound(p, q, a, b, cones, int_idx, lb, ub, result, settings, csettings)
 type(csc_matrix), intent(in) :: p, a
 real(kind=dp), intent(in) :: q(:), b(:)
 type(cone_spec), intent(in) :: cones(:)
@@ -193,7 +193,7 @@ else
    result%bound = pos_inf()
 end if
 contains
-   subroutine push_child(up)
+   recursive subroutine push_child(up)
    logical, intent(in) :: up
    type(bnb_node), allocatable :: tmp(:)
    child = nd
@@ -215,14 +215,14 @@ contains
    end subroutine push_child
 end subroutine branch_and_bound
 
-real(kind=dp) function gap(obj, set)
+recursive real(kind=dp) function gap(obj, set)
 real(kind=dp), intent(in) :: obj
 type(bnb_settings), intent(in) :: set
 gap = max(set%abs_gap, set%rel_gap*abs(obj))
 end function gap
 
 !> 1/2 x'Px + q'x (P full symmetric)
-real(kind=dp) function objective(p, q, x) result(f)
+recursive real(kind=dp) function objective(p, q, x) result(f)
 type(csc_matrix), intent(in) :: p
 real(kind=dp), intent(in) :: q(:), x(:)
 integer :: j, k
@@ -236,7 +236,7 @@ end function objective
 
 !> the relaxation with bounds lb <= x(int_idx) <= ub: the finite bounds are rows of the
 !> nonnegative cone, inserted after the existing nonnegative rows
-subroutine solve_relaxation(p, q, a, b, cones, int_idx, lb, ub, sol, cset)
+recursive subroutine solve_relaxation(p, q, a, b, cones, int_idx, lb, ub, sol, cset)
 type(csc_matrix), intent(in) :: p, a
 real(kind=dp), intent(in) :: q(:), b(:)
 type(cone_spec), intent(in) :: cones(:)

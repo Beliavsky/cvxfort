@@ -56,7 +56,7 @@ contains
 
 ! ================================ sparse helpers =========================================
 
-subroutine trip_add(t, i, j, v)
+recursive subroutine trip_add(t, i, j, v)
 type(triplets), intent(inout) :: t
 integer, intent(in) :: i, j
 real(kind=dp), intent(in) :: v
@@ -84,7 +84,7 @@ t%c(t%n) = j
 t%v(t%n) = v
 end subroutine trip_add
 
-function trip_csc(t, m, n) result(a)
+recursive function trip_csc(t, m, n) result(a)
 type(triplets), intent(in) :: t
 integer, intent(in) :: m, n
 type(csc_matrix) :: a
@@ -96,7 +96,7 @@ end if
 end function trip_csc
 
 !> triplets (row, col, value) of the stored entries
-subroutine csc_get_triplets(a, r, c, v)
+recursive subroutine csc_get_triplets(a, r, c, v)
 type(csc_matrix), intent(in) :: a
 integer, allocatable, intent(out) :: r(:), c(:)
 real(kind=dp), allocatable, intent(out) :: v(:)
@@ -113,7 +113,7 @@ end do
 end subroutine csc_get_triplets
 
 !> append (i, j, slice sl, v) to a slice triplet list
-subroutine strip_add(t, i, j, sl, v)
+recursive subroutine strip_add(t, i, j, sl, v)
 type(slice_triplets), intent(inout) :: t
 integer, intent(in) :: i, j, sl
 real(kind=dp), intent(in) :: v
@@ -146,7 +146,7 @@ t%v(t%n) = v
 end subroutine strip_add
 
 !> sparse product a*b
-function csc_matmul(a, b) result(c)
+recursive function csc_matmul(a, b) result(c)
 type(csc_matrix), intent(in) :: a, b
 type(csc_matrix) :: c
 real(kind=dp), allocatable :: acc(:)
@@ -193,7 +193,7 @@ c%rowval = ri(1:nz)
 c%nzval = rv(1:nz)
 end function csc_matmul
 
-subroutine grow(ri, rv, cap, nz)
+recursive subroutine grow(ri, rv, cap, nz)
 integer, allocatable, intent(inout) :: ri(:)
 real(kind=dp), allocatable, intent(inout) :: rv(:)
 integer, intent(in) :: cap, nz
@@ -249,7 +249,7 @@ end do
 end subroutine sort_int
 
 !> alpha*a + beta*b
-function csc_add(a, b, alpha, beta) result(c)
+recursive function csc_add(a, b, alpha, beta) result(c)
 type(csc_matrix), intent(in) :: a, b
 real(kind=dp), intent(in), optional :: alpha, beta
 type(csc_matrix) :: c
@@ -265,7 +265,7 @@ call csc_get_triplets(b, r2, c2, v2)
 c = csc_from_triplets(a%m, a%n, [r1, r2], [c1, c2], [al*v1, be*v2])
 end function csc_add
 
-function csc_scale(a, s) result(c)
+recursive function csc_scale(a, s) result(c)
 type(csc_matrix), intent(in) :: a
 real(kind=dp), intent(in) :: s
 type(csc_matrix) :: c
@@ -274,7 +274,7 @@ c%nzval = s*c%nzval
 end function csc_scale
 
 !> columns j1..j2 of a
-function csc_select_cols(a, j1, j2) result(c)
+recursive function csc_select_cols(a, j1, j2) result(c)
 type(csc_matrix), intent(in) :: a
 integer, intent(in) :: j1, j2
 type(csc_matrix) :: c
@@ -289,7 +289,7 @@ c%nzval = a%nzval(p1:p2)
 end function csc_select_cols
 
 !> kron(I_n, a) (left = .true.) or kron(a, I_n)
-function csc_kron_eye(a, n, left) result(c)
+recursive function csc_kron_eye(a, n, left) result(c)
 type(csc_matrix), intent(in) :: a
 integer, intent(in) :: n
 logical, intent(in) :: left
@@ -313,7 +313,7 @@ end function csc_kron_eye
 
 !> the n^2 x n(n+1)/2 matrix filling a symmetric matrix (column-major) from its upper
 !> triangle listed row by row (cvxpy's upper_tri_to_full)
-function upper_tri_to_full(n) result(a)
+recursive function upper_tri_to_full(n) result(a)
 integer, intent(in) :: n
 type(csc_matrix) :: a
 type(triplets) :: t
@@ -330,7 +330,7 @@ a = trip_csc(t, n*n, n*(n + 1)/2)
 end function upper_tri_to_full
 
 !> nonzero triplets of a constant node (or of the value of a constant subtree)
-subroutine const_triplets(id, r, c, v, m, n)
+recursive subroutine const_triplets(id, r, c, v, m, n)
 integer, intent(in) :: id
 integer, allocatable, intent(out) :: r(:), c(:)
 real(kind=dp), allocatable, intent(out) :: v(:)
@@ -349,7 +349,7 @@ end if
 end subroutine const_triplets
 
 !> triplets of the constant operand id, or of cval when present
-subroutine data_triplets(id, r, c, v, m, n, cval)
+recursive subroutine data_triplets(id, r, c, v, m, n, cval)
 integer, intent(in) :: id
 integer, allocatable, intent(out) :: r(:), c(:)
 real(kind=dp), allocatable, intent(out) :: v(:)
@@ -369,7 +369,7 @@ end subroutine data_triplets
 !> offsets of the variables in vars (in order, each of size leaf_size) and, if quad present,
 !> of the quadratic terms quad (after the variables)
 !> and, if params present, the offsets of the parameters in theta (kept symbolic)
-function build_var_map(vars, quad, params) result(vm)
+recursive function build_var_map(vars, quad, params) result(vm)
 integer, intent(in) :: vars(:)
 integer, intent(in), optional :: quad(:), params(:)
 type(var_map) :: vm
@@ -554,7 +554,7 @@ if (first) a = trip_csc(t, m, wid)
 end function affine_coeffs
 
 !> place the columns of l at offset off in an (l%m x ncol) matrix
-subroutine shift_cols(l, off, ncol, a)
+recursive subroutine shift_cols(l, off, ncol, a)
 type(csc_matrix), intent(in) :: l
 integer, intent(in) :: off, ncol
 type(csc_matrix), intent(out) :: a
@@ -566,7 +566,7 @@ end subroutine shift_cols
 
 !> L_i: vec(node) = sum_i L_i vec(arg_i) for the affine node id
 !> (cval: value of the constant operand of a product, instead of its current value)
-function arg_map(id, i, cval) result(l)
+recursive function arg_map(id, i, cval) result(l)
 integer, intent(in) :: id, i
 real(kind=dp), intent(in), optional :: cval(:, :)
 type(csc_matrix) :: l
@@ -788,7 +788,7 @@ end function arg_map
 
 !> coefficients of a scalar quadratic objective: obj = 1/2 x' P x + q' x + d, with P from the
 !> SymbolicQuadForm terms (cvxpy's CoeffExtractor.quad_form, P already doubled)
-subroutine quad_coeffs(id, vars, p, q, d)
+recursive subroutine quad_coeffs(id, vars, p, q, d)
 integer, intent(in) :: id
 integer, intent(in) :: vars(:)
 type(csc_matrix), intent(out) :: p
@@ -841,7 +841,7 @@ end subroutine quad_coeffs
 !> obj = 1/2 x' P(theta) x + q(theta)' x + d(theta).  Each list holds (row, col, slice, value)
 !> with slice 0 the constant part: pt the entries of P, qt those of q (row 1, col = index)
 !> and dt the offset (row 1, col 1).
-subroutine quad_coeffs_param(id, vars, params, pt, qt, dt)
+recursive subroutine quad_coeffs_param(id, vars, params, pt, qt, dt)
 integer, intent(in) :: id
 integer, intent(in) :: vars(:), params(:)
 type(slice_triplets), intent(out) :: pt, qt, dt

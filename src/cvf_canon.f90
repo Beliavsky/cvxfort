@@ -45,7 +45,7 @@ public :: canon_fn, register_canon, problem_data, build_problem_data, recover_va
 abstract interface
    !> canonicalize node id with canonicalized arguments args: out (affine, or with
    !> SymbolicQuadForm terms for the quadratic path) and the new constraints cons
-   subroutine canon_fn(id, args, out, cons)
+   recursive subroutine canon_fn(id, args, out, cons)
       import :: expr, constraint
       integer, intent(in) :: id
       type(expr), intent(in) :: args(:)
@@ -100,7 +100,7 @@ contains
 
 !> register the canonicalizers of atom kind (cone: always; quad: when the atom is in the
 !> affine head of a quadratic objective)
-subroutine register_canon(kind, cone, quad)
+recursive subroutine register_canon(kind, cone, quad)
 integer, intent(in) :: kind
 procedure(canon_fn), optional :: cone, quad
 type(canon_entry), allocatable :: tmp(:)
@@ -117,7 +117,7 @@ if (present(cone)) canon_table(i)%cone => cone
 if (present(quad)) canon_table(i)%quad => quad
 end subroutine register_canon
 
-subroutine push(list, n, v)
+recursive subroutine push(list, n, v)
 integer, allocatable, intent(inout) :: list(:)
 integer, intent(inout) :: n
 integer, intent(in) :: v
@@ -209,7 +209,7 @@ if (id <= size(cache, 1)) cache(id, slot) = out
 end subroutine canon_tree
 
 !> cvxpy's cumsum_canon: Y with Y(2:) - Y(:-1) == X(2:) and Y(1) == X(1) along the axis
-subroutine cumsum_canon(id, xid, out, cons, ncons)
+recursive subroutine cumsum_canon(id, xid, out, cons, ncons)
 integer, intent(in) :: id, xid
 integer, intent(out) :: out
 integer, allocatable, intent(inout) :: cons(:)
@@ -242,7 +242,7 @@ call push(cons, ncons, c2%id)
 out = y%id
 end subroutine cumsum_canon
 
-subroutine no_canon(k)
+recursive subroutine no_canon(k)
 integer, intent(in) :: k
 call raise_error(cvf_not_implemented, 'no canonicalizer for atom '//kind_name(k))
 end subroutine no_canon
@@ -251,7 +251,7 @@ end subroutine no_canon
 
 !> number of canonicalizations done so far (build_problem_data calls): a re-solve of a DPP
 !> problem after a parameter change does not canonicalize again
-integer function num_canonicalizations()
+recursive integer function num_canonicalizations()
 num_canonicalizations = ncanon
 end function num_canonicalizations
 
@@ -260,7 +260,7 @@ end function num_canonicalizations
 !> (the problem must be DPP), the data are then evaluated for the current parameter values
 !> and can be updated with apply_parameters.  allow_integer: accept boolean and integer
 !> variables (their relaxation, for branch and bound).
-subroutine build_problem_data(obj, sense, cons, data, stat, errmsg, dpp, allow_integer)
+recursive subroutine build_problem_data(obj, sense, cons, data, stat, errmsg, dpp, allow_integer)
 type(expr), intent(in) :: obj
 integer, intent(in) :: sense
 type(constraint), intent(in) :: cons(:)
@@ -414,7 +414,7 @@ end subroutine build_problem_data
 
 !> evaluate the data (A, b, q, P, offset) of a problem built by build_problem_data for the
 !> current values of its parameters (cvxpy's ParamConeProg.apply_parameters)
-subroutine apply_parameters(data, stat, errmsg)
+recursive subroutine apply_parameters(data, stat, errmsg)
 type(problem_data), intent(inout) :: data
 integer, intent(out), optional :: stat
 character(len=:), allocatable, intent(out), optional :: errmsg
@@ -444,7 +444,7 @@ call eval_tensor(data%td, theta, d)
 data%offset = d(1)
 end subroutine apply_parameters
 
-subroutine eval_tensor(t, theta, out)
+recursive subroutine eval_tensor(t, theta, out)
 type(param_tensor), intent(in) :: t
 real(kind=dp), intent(in) :: theta(0:)
 real(kind=dp), intent(inout) :: out(:)
@@ -456,7 +456,7 @@ end do
 end subroutine eval_tensor
 
 !> a vector tensor (idx = row or column of the slice triplets)
-function vec_tensor(st, use_col) result(t)
+recursive function vec_tensor(st, use_col) result(t)
 type(slice_triplets), intent(in) :: st
 logical, intent(in) :: use_col
 type(param_tensor) :: t
@@ -474,7 +474,7 @@ t%v = st%v(1:st%n)
 end function vec_tensor
 
 !> the sparsity pattern (m x n, union over the slices) and the tensor of its nonzeros
-subroutine matrix_tensor(st, m, n, a, t)
+recursive subroutine matrix_tensor(st, m, n, a, t)
 type(slice_triplets), intent(in) :: st
 integer, intent(in) :: m, n
 type(csc_matrix), intent(out) :: a
@@ -509,7 +509,7 @@ end do
 end subroutine matrix_tensor
 
 !> problem DCP: convex objective for minimize, concave for maximize, DCP constraints
-logical function problem_is_dcp(obj, sense, cons)
+recursive logical function problem_is_dcp(obj, sense, cons)
 type(expr), intent(in) :: obj
 integer, intent(in) :: sense
 type(constraint), intent(in) :: cons(:)
@@ -542,7 +542,7 @@ end subroutine check_no_integer
 
 !> canonicalize the arguments of constraint cid (aux constraints are appended to cons) and
 !> return the canonical constraint
-subroutine canon_constraint(cid, quad_obj, cache, cons, ncons, out)
+recursive subroutine canon_constraint(cid, quad_obj, cache, cons, ncons, out)
 integer, intent(in) :: cid
 logical, intent(in) :: quad_obj
 integer, intent(inout) :: cache(:, 0:)
@@ -577,7 +577,7 @@ end subroutine canon_constraint
 
 !> constraints implied by the attributes of variable id (cvxpy's CvxAttr2Constr with
 !> reduce_bounds and Leaf._bound_domain)
-subroutine attr_constraints(id, list, n)
+recursive subroutine attr_constraints(id, list, n)
 integer, intent(in) :: id
 integer, allocatable, intent(inout) :: list(:)
 integer, intent(inout) :: n
@@ -611,7 +611,7 @@ end if
 end subroutine attr_constraints
 
 !> x >= lb or x <= ub; array bounds select the finite entries in numpy's (row-major) order
-subroutine bound_constraint(x, bnd, lower, list, n)
+recursive subroutine bound_constraint(x, bnd, lower, list, n)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: bnd(:, :)
 logical, intent(in) :: lower
@@ -671,7 +671,7 @@ end subroutine bound_constraint
 
 !> the cone form of constraint cid (cvxpy's lower_equality, lower_ineq_to_nonneg,
 !> NonPos -> NonNeg and PSD -> SvecPSD)
-integer function lower_constraint(cid) result(out)
+recursive integer function lower_constraint(cid) result(out)
 integer, intent(in) :: cid
 type(expr) :: a1, a2
 type(constraint) :: c
@@ -703,7 +703,7 @@ case default
 end select
 out = c%id
 contains
-   integer function sum_id(a, b)
+   recursive integer function sum_id(a, b)
    type(expr), intent(in) :: a, b
    type(expr) :: e
    e = a + b
@@ -715,7 +715,7 @@ end function lower_constraint
 
 !> the cone expression coefficients [A_e | b_e] of a lowered constraint, rows in the order
 !> of the solver's cone (cvxpy's format_constraints), with nx + 1 columns
-function cone_coeffs(cid, vm) result(g)
+recursive function cone_coeffs(cid, vm) result(g)
 integer, intent(in) :: cid
 type(var_map), intent(in) :: vm
 type(csc_matrix) :: g
@@ -800,7 +800,7 @@ case default
 end select
 end function cone_coeffs
 
-function stack2(a, b) result(c)
+recursive function stack2(a, b) result(c)
 type(csc_matrix), intent(in) :: a, b
 type(csc_matrix) :: c
 integer, allocatable :: r1(:), c1(:), r2(:), c2(:)
@@ -812,7 +812,7 @@ end function stack2
 
 !> objective and constraint data (ConeMatrixStuffing + ConicSolver.apply), as tensors in
 !> the parameters (data%param_ids) when the problem is parametrized
-subroutine stuff(obj_c, quad_obj, data)
+recursive subroutine stuff(obj_c, quad_obj, data)
 integer, intent(in) :: obj_c
 logical, intent(in) :: quad_obj
 type(problem_data), intent(inout) :: data
@@ -932,7 +932,7 @@ end subroutine stuff
 
 !> store the values of the problem's variables from the solver's x (cvxpy's
 !> ConeMatrixStuffing.invert and CvxAttr2Constr.invert with projection onto the attributes)
-subroutine recover_values(data, x)
+recursive subroutine recover_values(data, x)
 type(problem_data), intent(in) :: data
 real(kind=dp), intent(in) :: x(:)
 integer :: i, id, off, n, m, k, ii, jj
@@ -984,7 +984,7 @@ end do
 end subroutine recover_values
 
 !> clear the values of the problem's variables (infeasible or unbounded problems)
-subroutine clear_values(data)
+recursive subroutine clear_values(data)
 type(problem_data), intent(in) :: data
 integer :: i
 do i = 1, size(data%var_ids)
@@ -993,7 +993,7 @@ end do
 end subroutine clear_values
 
 !> store the dual values of the problem's constraints from the solver's z
-subroutine recover_duals(data, z)
+recursive subroutine recover_duals(data, z)
 type(problem_data), intent(in) :: data
 real(kind=dp), intent(in) :: z(:)
 integer :: i, f, cid, r0, sz, n, k, ii, jj

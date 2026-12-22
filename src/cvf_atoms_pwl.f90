@@ -51,7 +51,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 if (k_abs > 0) return
 k_abs = reg('abs', always, never, abs_incr, abs_decr, nonneg_sign, abs_numeric)
 call register_canon(k_abs, cone=abs_canon)
@@ -74,7 +74,7 @@ k_nonneg_wrap = reg('nonneg_wrap', always, always, yes, no, nonneg_sign, wrap_nu
 call register_canon(k_nonneg_wrap, cone=wrap_canon)
 end subroutine init_atoms
 
-integer function reg(name, cvx, ccv, incr, decr, sgn, num) result(k)
+recursive integer function reg(name, cvx, ccv, incr, decr, sgn, num) result(k)
 character(len=*), intent(in) :: name
 procedure(node_pred) :: cvx, ccv
 procedure(node_arg_pred) :: incr, decr
@@ -94,31 +94,31 @@ end function reg
 
 ! ---- common rules ----
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-logical function yes(id, i)
+recursive logical function yes(id, i)
 integer, intent(in) :: id, i
 yes = .true.
 if (.false.) yes = id + i > 0
 end function yes
 
-logical function no(id, i)
+recursive logical function no(id, i)
 integer, intent(in) :: id, i
 no = .false.
 if (.false.) no = id + i > 0
 end function no
 
-subroutine nonneg_sign(id, nn, np)
+recursive subroutine nonneg_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -127,7 +127,7 @@ if (.false.) nn = id > 0
 end subroutine nonneg_sign
 
 !> the sign of the (first) argument
-subroutine arg_sign(id, nn, np)
+recursive subroutine arg_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = is_nonneg_id(pool(id)%args(1))
@@ -137,7 +137,7 @@ end subroutine arg_sign
 ! ---- reductions along a dimension (cvxpy's AxisAtom) ----
 
 !> shape of the reduction of an m x n argument along dim (0: all) with keepdims
-subroutine reduce_shape(m, n, dim, keepdims, rows, cols)
+recursive subroutine reduce_shape(m, n, dim, keepdims, rows, cols)
 integer, intent(in) :: m, n, dim
 logical, intent(in) :: keepdims
 integer, intent(out) :: rows, cols
@@ -165,7 +165,7 @@ end subroutine reduce_shape
 
 !> the dim of a reduction of x: 0 when dim is absent, or when x is a vector reduced along
 !> its length (a 1-d array in cvxpy)
-integer function reduce_dim(x, dim) result(d)
+recursive integer function reduce_dim(x, dim) result(d)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 d = 0
@@ -178,7 +178,7 @@ end function reduce_dim
 !> t (the reduced shape) broadcast to the m x n shape of the argument: promote(t) for a full
 !> reduction, otherwise each entry of t repeated along the reduced dimension (cvxpy's
 !> reshape to keepdims shape and broadcasting)
-type(expr) function promote_reduced(t, dim, m, n) result(e)
+recursive type(expr) function promote_reduced(t, dim, m, n) result(e)
 type(expr), intent(in) :: t
 integer, intent(in) :: dim, m, n
 integer, allocatable :: lin(:)
@@ -205,7 +205,7 @@ e = select_entries(t, lin, m, n)
 end function promote_reduced
 
 !> apply op (1 max, 2 min, 3 sum of the k largest with fraction) to the fibers of a
-function reduce_values(a, dim, rows, cols, op, k) result(v)
+recursive function reduce_values(a, dim, rows, cols, op, k) result(v)
 real(kind=dp), intent(in) :: a(:, :)
 integer, intent(in) :: dim, rows, cols, op
 real(kind=dp), intent(in), optional :: k
@@ -228,7 +228,7 @@ case default
 end select
 v = reshape(r, [rows, cols])
 contains
-   real(kind=dp) function fiber(x)
+   recursive real(kind=dp) function fiber(x)
    real(kind=dp), intent(in) :: x(:)
    select case (op)
    case (1)
@@ -242,7 +242,7 @@ contains
 end function reduce_values
 
 !> sum of the floor(k) largest entries plus frac(k) times the next one (cvxpy's numeric)
-real(kind=dp) function sum_largest_value(x, k) result(s)
+recursive real(kind=dp) function sum_largest_value(x, k) result(s)
 real(kind=dp), intent(in) :: x(:), k
 real(kind=dp), allocatable :: y(:)
 integer :: kf, n
@@ -254,7 +254,7 @@ if (k - kf > 0.0_dp .and. kf < n) s = s + (k - kf)*y(kf + 1)
 end function sum_largest_value
 
 !> sorted copy in descending order (insertion sort: small arrays)
-function sort_desc(x) result(y)
+recursive function sort_desc(x) result(y)
 real(kind=dp), intent(in) :: x(:)
 real(kind=dp), allocatable :: y(:)
 real(kind=dp) :: v
@@ -275,23 +275,23 @@ end function sort_desc
 ! ================================ abs ====================================================
 
 !> elementwise absolute value
-type(expr) function abs_e(x) result(e)
+recursive type(expr) function abs_e(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e%id = new_node(k_abs, nrows(x), ncols(x), args=[x%id])
 end function abs_e
 
-logical function abs_incr(id, i)
+recursive logical function abs_incr(id, i)
 integer, intent(in) :: id, i
 abs_incr = is_nonneg_id(pool(id)%args(i))
 end function abs_incr
 
-logical function abs_decr(id, i)
+recursive logical function abs_decr(id, i)
 integer, intent(in) :: id, i
 abs_decr = is_nonpos_id(pool(id)%args(i))
 end function abs_decr
 
-function abs_numeric(id, vals) result(v)
+recursive function abs_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -300,7 +300,7 @@ if (.false.) v = id
 end function abs_numeric
 
 !> cvxpy's abs_canon: t with t >= x, t >= -x
-subroutine abs_canon_expr(x, t, cons)
+recursive subroutine abs_canon_expr(x, t, cons)
 type(expr), intent(in) :: x
 type(expr), intent(out) :: t
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -308,7 +308,7 @@ t = variable(nrows(x), ncols(x))
 cons = [t >= x, t >= -x]
 end subroutine abs_canon_expr
 
-subroutine abs_canon(id, args, out, cons)
+recursive subroutine abs_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -320,7 +320,7 @@ end subroutine abs_canon
 ! ================================ maximum / minimum ======================================
 
 !> shape of the elementwise broadcast of the arguments (equal shapes or scalars)
-subroutine elem_shape(list, m, n)
+recursive subroutine elem_shape(list, m, n)
 type(expr), intent(in) :: list(:)
 integer, intent(out) :: m, n
 integer :: i
@@ -339,7 +339,7 @@ end do
 end subroutine elem_shape
 
 !> elementwise maximum of two or more expressions of the same shape (scalars broadcast)
-type(expr) function maximum_list(list) result(e)
+recursive type(expr) function maximum_list(list) result(e)
 type(expr), intent(in) :: list(:)
 integer :: m, n
 call init_atoms()
@@ -348,25 +348,25 @@ call elem_shape(list, m, n)
 e%id = new_node(k_maximum, m, n, args=list%id)
 end function maximum_list
 
-type(expr) function maximum_ee(a, b) result(e)
+recursive type(expr) function maximum_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = maximum_list([a, b])
 end function maximum_ee
 
-type(expr) function maximum_er0(a, b) result(e)
+recursive type(expr) function maximum_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = maximum_list([a, constant(b)])
 end function maximum_er0
 
-type(expr) function maximum_r0e(a, b) result(e)
+recursive type(expr) function maximum_r0e(a, b) result(e)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 e = maximum_list([constant(a), b])
 end function maximum_r0e
 
 !> elementwise minimum of two or more expressions
-type(expr) function minimum_list(list) result(e)
+recursive type(expr) function minimum_list(list) result(e)
 type(expr), intent(in) :: list(:)
 integer :: m, n
 call init_atoms()
@@ -375,43 +375,43 @@ call elem_shape(list, m, n)
 e%id = new_node(k_minimum, m, n, args=list%id)
 end function minimum_list
 
-type(expr) function minimum_ee(a, b) result(e)
+recursive type(expr) function minimum_ee(a, b) result(e)
 type(expr), intent(in) :: a, b
 e = minimum_list([a, b])
 end function minimum_ee
 
-type(expr) function minimum_er0(a, b) result(e)
+recursive type(expr) function minimum_er0(a, b) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: b
 e = minimum_list([a, constant(b)])
 end function minimum_er0
 
-type(expr) function minimum_r0e(a, b) result(e)
+recursive type(expr) function minimum_r0e(a, b) result(e)
 real(kind=dp), intent(in) :: a
 type(expr), intent(in) :: b
 e = minimum_list([constant(a), b])
 end function minimum_r0e
 
 !> cvxpy's pos(x) = maximum(x, 0)
-type(expr) function pos(x) result(e)
+recursive type(expr) function pos(x) result(e)
 type(expr), intent(in) :: x
 e = maximum_list([x, constant(0.0_dp)])
 end function pos
 
 !> cvxpy's neg(x) = -minimum(x, 0) (the negative part, nonnegative)
-type(expr) function neg_part(x) result(e)
+recursive type(expr) function neg_part(x) result(e)
 type(expr), intent(in) :: x
 e = -minimum_list([x, constant(0.0_dp)])
 end function neg_part
 
 !> cvxpy's scalene(x, alpha, beta) = alpha pos(x) + beta neg(x)
-type(expr) function scalene(x, alpha, beta) result(e)
+recursive type(expr) function scalene(x, alpha, beta) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: alpha, beta
 e = alpha*pos(x) + beta*neg_part(x)
 end function scalene
 
-subroutine maximum_sign(id, nn, np)
+recursive subroutine maximum_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 integer :: i
@@ -425,7 +425,7 @@ do i = 1, size(a)
 end do
 end subroutine maximum_sign
 
-subroutine minimum_sign(id, nn, np)
+recursive subroutine minimum_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 integer :: i
@@ -439,7 +439,7 @@ do i = 1, size(a)
 end do
 end subroutine minimum_sign
 
-function elem_reduce(id, vals, mx) result(v)
+recursive function elem_reduce(id, vals, mx) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 logical, intent(in) :: mx
@@ -468,14 +468,14 @@ do i = 2, size(vals)
 end do
 end function elem_reduce
 
-function maximum_numeric(id, vals) result(v)
+recursive function maximum_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
 v = elem_reduce(id, vals, .true.)
 end function maximum_numeric
 
-function minimum_numeric(id, vals) result(v)
+recursive function minimum_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -483,7 +483,7 @@ v = elem_reduce(id, vals, .false.)
 end function minimum_numeric
 
 !> cvxpy's maximum_canon: t with t >= arg for each argument
-subroutine maximum_canon(id, args, out, cons)
+recursive subroutine maximum_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -499,7 +499,7 @@ end do
 end subroutine maximum_canon
 
 !> cvxpy's minimum_canon: -maximum_canon(maximum(-args))
-subroutine minimum_canon(id, args, out, cons)
+recursive subroutine minimum_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -519,7 +519,7 @@ end subroutine minimum_canon
 ! ================================ max / min ==============================================
 
 !> largest entry of x, or along dim (1: of each column, 2: of each row)
-type(expr) function max_e(x, dim, keepdims) result(e)
+recursive type(expr) function max_e(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -527,14 +527,14 @@ e = axis_node(k_max, x, dim, keepdims, 'max')
 end function max_e
 
 !> smallest entry of x, or along dim
-type(expr) function min_e(x, dim, keepdims) result(e)
+recursive type(expr) function min_e(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
 e = axis_node(k_min, x, dim, keepdims, 'min')
 end function min_e
 
-type(expr) function axis_node(kind, x, dim, keepdims, name, rpar) result(e)
+recursive type(expr) function axis_node(kind, x, dim, keepdims, name, rpar) result(e)
 integer, intent(in) :: kind
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
@@ -561,14 +561,14 @@ else
 end if
 end function axis_node
 
-function max_numeric(id, vals) result(v)
+recursive function max_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
 v = reduce_values(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, 1)
 end function max_numeric
 
-function min_numeric(id, vals) result(v)
+recursive function min_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -576,7 +576,7 @@ v = reduce_values(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, 2)
 end function min_numeric
 
 !> cvxpy's max_canon: t of the reduced shape with x <= t (broadcast)
-subroutine max_canon(id, args, out, cons)
+recursive subroutine max_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -590,7 +590,7 @@ cons = [args(1) <= promote_reduced(out, d, nrows(args(1)), ncols(args(1)))]
 end subroutine max_canon
 
 !> cvxpy's min_canon: -max_canon(max(-x))
-subroutine min_canon(id, args, out, cons)
+recursive subroutine min_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -606,7 +606,7 @@ out = -t
 end subroutine min_canon
 
 !> cvxpy's ptp(x) = nonneg_wrap(max(x) - min(x)) (peak to peak), along dim
-type(expr) function ptp(x, dim, keepdims) result(e)
+recursive type(expr) function ptp(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -616,7 +616,7 @@ e%id = new_node(k_nonneg_wrap, nrows(d), ncols(d), args=[d%id])
 end function ptp
 
 !> cvxpy's nonneg_wrap: the identity, asserting a nonnegative sign
-function wrap_numeric(id, vals) result(v)
+recursive function wrap_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -624,7 +624,7 @@ v = vals(1)%a
 if (.false.) v = id
 end function wrap_numeric
 
-subroutine wrap_canon(id, args, out, cons)
+recursive subroutine wrap_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -637,7 +637,7 @@ end subroutine wrap_canon
 ! ================================ sum_largest ============================================
 
 !> sum of the k largest entries of x (k > 0 may be fractional), or along dim
-type(expr) function sum_largest(x, k, dim, keepdims) result(e)
+recursive type(expr) function sum_largest(x, k, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: k
 integer, intent(in), optional :: dim
@@ -647,7 +647,7 @@ e = axis_node(0, x, dim, keepdims, 'sum_largest', rpar=[k])
 end function sum_largest
 
 !> sum of the k smallest entries: -sum_largest(-x, k)
-type(expr) function sum_smallest(x, k, dim, keepdims) result(e)
+recursive type(expr) function sum_smallest(x, k, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: k
 integer, intent(in), optional :: dim
@@ -657,7 +657,7 @@ end function sum_smallest
 
 !> cvxpy's cvar(x, beta) = sum_largest(x, k)/k, k = (1 - beta) n: the mean of the largest
 !> (1 - beta) fraction of the entries of the vector x
-type(expr) function cvar(x, beta) result(e)
+recursive type(expr) function cvar(x, beta) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: beta
 real(kind=dp) :: k
@@ -668,7 +668,7 @@ k = (1.0_dp - beta)*nrows(x)
 e = sum_largest(x, k)/k
 end function cvar
 
-function sum_largest_numeric(id, vals) result(v)
+recursive function sum_largest_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -677,7 +677,7 @@ v = reduce_values(vals(1)%a, pool(id)%ipar(1), pool(id)%rows, pool(id)%cols, 3, 
 end function sum_largest_numeric
 
 !> cvxpy's sum_largest_canon: sum(t, axis) + k q with x <= t + q (broadcast), t >= 0
-subroutine sum_largest_canon(id, args, out, cons)
+recursive subroutine sum_largest_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -705,7 +705,7 @@ end subroutine sum_largest_canon
 ! ================================ cummax =================================================
 
 !> cumulative maximum along dim (1, the default: down each column; 2: along each row)
-type(expr) function cummax(x, dim) result(e)
+recursive type(expr) function cummax(x, dim) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 integer :: d
@@ -716,7 +716,7 @@ if (d /= 1 .and. d /= 2) call raise_error(cvf_value_error, 'cummax: dim must be 
 e%id = new_node(k_cummax, nrows(x), ncols(x), args=[x%id], ipar=[d])
 end function cummax
 
-function cummax_numeric(id, vals) result(v)
+recursive function cummax_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -734,7 +734,7 @@ end if
 end function cummax_numeric
 
 !> cvxpy's cummax_canon: Y with X <= Y and Y(k-1) <= Y(k) along the axis
-subroutine cummax_canon(id, args, out, cons)
+recursive subroutine cummax_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -761,7 +761,7 @@ end subroutine cummax_canon
 ! ================================ dotsort ================================================
 
 !> <sort(vec(x)), sort(w padded with zeros)>, w constant with at most size(x) entries
-type(expr) function dotsort_ee(x, w) result(e)
+recursive type(expr) function dotsort_ee(x, w) result(e)
 type(expr), intent(in) :: x, w
 call init_atoms()
 if (.not. is_constant_id(w%id)) call raise_error(cvf_value_error, &
@@ -771,25 +771,25 @@ if (nsize(x) < nsize(w)) call raise_error(cvf_value_error, &
 e%id = new_node(k_dotsort, 1, 1, args=[x%id, w%id])
 end function dotsort_ee
 
-type(expr) function dotsort_er(x, w) result(e)
+recursive type(expr) function dotsort_er(x, w) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: w(:)
 e = dotsort_ee(x, constant(w))
 end function dotsort_er
 
-logical function dotsort_incr(id, i)
+recursive logical function dotsort_incr(id, i)
 integer, intent(in) :: id, i
 dotsort_incr = is_nonneg_id(pool(id)%args(2))
 if (.false.) dotsort_incr = i > 0
 end function dotsort_incr
 
-logical function dotsort_decr(id, i)
+recursive logical function dotsort_decr(id, i)
 integer, intent(in) :: id, i
 dotsort_decr = is_nonpos_id(pool(id)%args(2))
 if (.false.) dotsort_decr = i > 0
 end function dotsort_decr
 
-subroutine dotsort_sign(id, nn, np)
+recursive subroutine dotsort_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 logical :: xp, xn, wp, wn
@@ -801,7 +801,7 @@ nn = (xp .and. wp) .or. (xn .and. wn)
 np = (xn .and. wp) .or. (xp .and. wn)
 end subroutine dotsort_sign
 
-function dotsort_numeric(id, vals) result(v)
+recursive function dotsort_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -817,7 +817,7 @@ if (.false.) v = id
 end function dotsort_numeric
 
 !> cvxpy's dotsort_canon: sum(t) + q w_counts with vec(x) w_unique' <= t + q, t >= 0
-subroutine dotsort_canon(id, args, out, cons)
+recursive subroutine dotsort_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out

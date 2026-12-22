@@ -49,7 +49,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 if (k_lmax > 0) return
 k_lmax = reg('lambda_max', always, never, s_unknown, lmax_numeric)
 call register_canon(k_lmax, cone=lmax_canon)
@@ -73,7 +73,7 @@ call register_canon(k_qre, cone=qre_canon)
 end subroutine init_atoms
 
 !> register an atom that is not monotone in its arguments
-integer function reg(name, cvx, ccv, sgn, numeric, quadratic, quad_term) result(k)
+recursive integer function reg(name, cvx, ccv, sgn, numeric, quadratic, quad_term) result(k)
 character(len=*), intent(in) :: name
 procedure(node_pred) :: cvx, ccv
 procedure(node_sign) :: sgn
@@ -93,25 +93,25 @@ if (present(quad_term)) r%quad_term => quad_term
 k = register_atom(r)
 end function reg
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-logical function never2(id, i)
+recursive logical function never2(id, i)
 integer, intent(in) :: id, i
 never2 = .false.
 if (.false.) never2 = id + i > 0
 end function never2
 
-subroutine s_nonneg(id, nn, np)
+recursive subroutine s_nonneg(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -119,7 +119,7 @@ np = .false.
 if (.false.) nn = id > 0
 end subroutine s_nonneg
 
-subroutine s_unknown(id, nn, np)
+recursive subroutine s_unknown(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .false.
@@ -162,20 +162,20 @@ end select
 end function sym_expr
 
 !> constant identity matrix
-type(expr) function eye_c(n) result(e)
+recursive type(expr) function eye_c(n) result(e)
 integer, intent(in) :: n
 e = constant(eye_m(n))
 end function eye_c
 
 !> symmetric part of a square matrix
-function symm(a) result(s)
+recursive function symm(a) result(s)
 real(kind=dp), intent(in) :: a(:, :)
 real(kind=dp), allocatable :: s(:, :)
 s = 0.5_dp*(a + transpose(a))
 end function symm
 
 !> eigenvalues (ascending) of the symmetric part
-function eigvals(a) result(w)
+recursive function eigvals(a) result(w)
 real(kind=dp), intent(in) :: a(:, :)
 real(kind=dp), allocatable :: w(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -185,7 +185,7 @@ end function eigvals
 
 !> nodes and weights of the n-point Gauss-Legendre quadrature on [0, 1] (cvxpy's
 !> gauss_legendre of reductions/cone2cone/approx.py)
-subroutine gauss_legendre(n, w, x)
+recursive subroutine gauss_legendre(n, w, x)
 integer, intent(in) :: n
 real(kind=dp), allocatable, intent(out) :: w(:), x(:)
 real(kind=dp), allocatable :: t(:, :), v(:, :)
@@ -206,7 +206,7 @@ end subroutine gauss_legendre
 
 !> lambda_max_canon: t with PSD(t I - A), and upper_tri(A) == upper_tri(A') if A is not
 !> known to be symmetric
-subroutine lmax_core(a, t, cons)
+recursive subroutine lmax_core(a, t, cons)
 type(expr), intent(in) :: a
 type(expr), intent(out) :: t
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -217,7 +217,7 @@ cons = [psd(t*eye_c(n) - a)]
 if (.not. sym_expr(a%id)) cons = [cons, upper_tri(a) == upper_tri(transpose(a))]
 end subroutine lmax_core
 
-subroutine check_square(a, name)
+recursive subroutine check_square(a, name)
 type(expr), intent(in) :: a
 character(len=*), intent(in) :: name
 if (nrows(a) /= ncols(a)) call raise_error(cvf_value_error, &
@@ -227,7 +227,7 @@ end subroutine check_square
 ! ================================ constructors ===========================================
 
 !> largest eigenvalue of a symmetric matrix (convex)
-type(expr) function lambda_max(a) result(e)
+recursive type(expr) function lambda_max(a) result(e)
 type(expr), intent(in) :: a
 call init_atoms()
 call check_square(a, 'lambda_max')
@@ -235,13 +235,13 @@ e%id = new_node(k_lmax, 1, 1, args=[a%id])
 end function lambda_max
 
 !> smallest eigenvalue, -lambda_max(-a) (concave)
-type(expr) function lambda_min(a) result(e)
+recursive type(expr) function lambda_min(a) result(e)
 type(expr), intent(in) :: a
 e = -lambda_max(-a)
 end function lambda_min
 
 !> sum of the k largest eigenvalues (k > 0 may be fractional) (convex)
-type(expr) function lsl_r(a, k) result(e)
+recursive type(expr) function lsl_r(a, k) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: k
 call init_atoms()
@@ -250,41 +250,41 @@ if (k <= 0.0_dp) call raise_error(cvf_value_error, 'Second argument must be a po
 e%id = new_node(k_lsl, 1, 1, args=[a%id], rpar=[k])
 end function lsl_r
 
-type(expr) function lsl_i(a, k) result(e)
+recursive type(expr) function lsl_i(a, k) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: k
 e = lsl_r(a, real(k, dp))
 end function lsl_i
 
 !> sum of the k smallest eigenvalues, -lambda_sum_largest(-a, k) (concave)
-type(expr) function lss_r(a, k) result(e)
+recursive type(expr) function lss_r(a, k) result(e)
 type(expr), intent(in) :: a
 real(kind=dp), intent(in) :: k
 e = -lsl_r(-a, k)
 end function lss_r
 
-type(expr) function lss_i(a, k) result(e)
+recursive type(expr) function lss_i(a, k) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: k
 e = -lsl_r(-a, real(k, dp))
 end function lss_i
 
 !> largest singular value (convex)
-type(expr) function sigma_max(a) result(e)
+recursive type(expr) function sigma_max(a) result(e)
 type(expr), intent(in) :: a
 call init_atoms()
 e%id = new_node(k_smax, 1, 1, args=[a%id])
 end function sigma_max
 
 !> nuclear norm, the sum of the singular values (cvxpy's normNuc) (convex)
-type(expr) function norm_nuc(a) result(e)
+recursive type(expr) function norm_nuc(a) result(e)
 type(expr), intent(in) :: a
 call init_atoms()
 e%id = new_node(k_nuc, 1, 1, args=[a%id])
 end function norm_nuc
 
 !> log det(a) of a symmetric positive definite matrix (concave)
-type(expr) function log_det(a) result(e)
+recursive type(expr) function log_det(a) result(e)
 type(expr), intent(in) :: a
 call init_atoms()
 if (nrows(a) /= ncols(a)) call raise_error(cvf_value_error, &
@@ -293,7 +293,7 @@ e%id = new_node(k_logdet, 1, 1, args=[a%id])
 end function log_det
 
 !> trace(x' p^-1 x) for an (n x m) matrix or n-vector x and a positive definite p (convex)
-type(expr) function matrix_frac_ee(x, p) result(e)
+recursive type(expr) function matrix_frac_ee(x, p) result(e)
 type(expr), intent(in) :: x, p
 call init_atoms()
 if (nrows(p) /= ncols(p)) call raise_error(cvf_value_error, &
@@ -305,7 +305,7 @@ end function matrix_frac_ee
 
 !> matrix_frac with a numeric p: quad_form(x, (inv(p) + inv(p)')/2) for a vector x (as
 !> cvxpy), MatrixFrac with the constant p otherwise
-type(expr) function matrix_frac_er2(x, p) result(e)
+recursive type(expr) function matrix_frac_er2(x, p) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p(:, :)
 real(kind=dp), allocatable :: pinv(:, :)
@@ -318,7 +318,7 @@ end if
 end function matrix_frac_er2
 
 !> trace of the inverse of a symmetric positive definite matrix (convex)
-type(expr) function tr_inv(a) result(e)
+recursive type(expr) function tr_inv(a) result(e)
 type(expr), intent(in) :: a
 call init_atoms()
 if (nrows(a) /= ncols(a)) call raise_error(cvf_value_error, &
@@ -329,7 +329,7 @@ end function tr_inv
 !> von Neumann entropy -trace(a log a) of a symmetric psd matrix (concave); with
 !> quad_approx = [m, k] the exponential cone of the canonicalization is replaced by cvxpy's
 !> quadrature approximation with second-order cones
-type(expr) function von_neumann_entr(a, quad_approx) result(e)
+recursive type(expr) function von_neumann_entr(a, quad_approx) result(e)
 type(expr), intent(in) :: a
 integer, intent(in), optional :: quad_approx(2)
 integer :: qa(2)
@@ -344,7 +344,7 @@ end function von_neumann_entr
 
 !> quantum relative entropy trace(x (log x - log y)) of symmetric psd matrices (convex),
 !> approximated by cvxpy's quadrature with quad_approx = [m, k] (default [3, 3])
-type(expr) function quantum_rel_entr(x, y, quad_approx) result(e)
+recursive type(expr) function quantum_rel_entr(x, y, quad_approx) result(e)
 type(expr), intent(in) :: x, y
 integer, intent(in), optional :: quad_approx(2)
 if (.not. (sym_expr(x%id) .and. sym_expr(y%id))) call raise_error(cvf_value_error, &
@@ -352,7 +352,7 @@ if (.not. (sym_expr(x%id) .and. sym_expr(y%id))) call raise_error(cvf_value_erro
 e = qre_node(x, y, quad_approx)
 end function quantum_rel_entr
 
-type(expr) function qre_node(x, y, quad_approx) result(e)
+recursive type(expr) function qre_node(x, y, quad_approx) result(e)
 type(expr), intent(in) :: x, y
 integer, intent(in), optional :: quad_approx(2)
 integer :: qa(2)
@@ -367,7 +367,7 @@ end function qre_node
 !> quantum conditional entropy of a bipartite state rho of order dims(1) dims(2),
 !> conditioning on subsystem sys (0, the default, or 1, as in cvxpy):
 !> -quantum_rel_entr(rho, kron(I, partial_trace(rho, dims, 0))) for sys = 0 (concave)
-type(expr) function quantum_cond_entr(rho, dims, sys, quad_approx) result(e)
+recursive type(expr) function quantum_cond_entr(rho, dims, sys, quad_approx) result(e)
 type(expr), intent(in) :: rho
 integer, intent(in) :: dims(2)
 integer, intent(in), optional :: sys
@@ -391,7 +391,7 @@ end function quantum_cond_entr
 
 !> partial trace of a square matrix over subsystem axis (0-based, as in cvxpy) of the tensor
 !> product with subsystem dimensions dims: sum_j (I x <j| x I) a (I x |j> x I)
-type(expr) function partial_trace(a, dims, axis) result(e)
+recursive type(expr) function partial_trace(a, dims, axis) result(e)
 type(expr), intent(in) :: a
 integer, intent(in) :: dims(:)
 integer, intent(in), optional :: axis
@@ -425,7 +425,7 @@ do j = 1, dims(ax + 1)
 end do
 e = linear_map(a, csc_from_dense(m), nout, nout)
 contains
-   function kron_r(p, q) result(r)
+   recursive function kron_r(p, q) result(r)
    real(kind=dp), intent(in) :: p(:, :), q(:, :)
    real(kind=dp), allocatable :: r(:, :)
    integer :: ii, jj, mq, nq
@@ -442,7 +442,7 @@ end function partial_trace
 
 ! ================================ numeric values =========================================
 
-function lmax_numeric(id, vals) result(v)
+recursive function lmax_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -453,7 +453,7 @@ v(1, 1) = w(size(w))
 if (.false.) v = id
 end function lmax_numeric
 
-function lsl_numeric(id, vals) result(v)
+recursive function lsl_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -471,7 +471,7 @@ if (kf > 0) v(1, 1) = sum(w(max(1, n - kf + 1):n))
 if (kfrac > 0.0_dp .and. kf < n) v(1, 1) = v(1, 1) + kfrac*w(n - kf)
 end function lsl_numeric
 
-function smax_numeric(id, vals) result(v)
+recursive function smax_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -482,7 +482,7 @@ v(1, 1) = sqrt(max(w(size(w)), 0.0_dp))
 if (.false.) v = id
 end function smax_numeric
 
-function nuc_numeric(id, vals) result(v)
+recursive function nuc_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -497,7 +497,7 @@ v(1, 1) = sum(sqrt(max(w, 0.0_dp)))
 if (.false.) v = id
 end function nuc_numeric
 
-function logdet_numeric(id, vals) result(v)
+recursive function logdet_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -514,7 +514,7 @@ end if
 if (.false.) v = id
 end function logdet_numeric
 
-function mfrac_numeric(id, vals) result(v)
+recursive function mfrac_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -529,17 +529,17 @@ end do
 if (.false.) v = id
 end function mfrac_numeric
 
-logical function mfrac_quadratic(id)
+recursive logical function mfrac_quadratic(id)
 integer, intent(in) :: id
 mfrac_quadratic = is_affine_id(pool(id)%args(1)) .and. is_constant_id(pool(id)%args(2))
 end function mfrac_quadratic
 
-logical function mfrac_quad_term(id)
+recursive logical function mfrac_quad_term(id)
 integer, intent(in) :: id
 mfrac_quad_term = is_constant_id(pool(id)%args(2))
 end function mfrac_quad_term
 
-function trinv_numeric(id, vals) result(v)
+recursive function trinv_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -558,7 +558,7 @@ end if
 if (.false.) v = id
 end function trinv_numeric
 
-function vne_numeric(id, vals) result(v)
+recursive function vne_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -579,7 +579,7 @@ if (.false.) v = id
 end function vne_numeric
 
 !> cvxpy's quantum_rel_entr.numeric: -sum(entr(w1)) - u' log(w2), u = w1' |V' W|^2
-function qre_numeric(id, vals) result(v)
+recursive function qre_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -609,7 +609,7 @@ end function qre_numeric
 
 ! ================================ canonicalizers =========================================
 
-subroutine lmax_canon(id, args, out, cons)
+recursive subroutine lmax_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -620,7 +620,7 @@ end subroutine lmax_canon
 
 !> lambda_sum_largest_canon: Z psd, lambda_max_canon(X - Z) = t, k t + trace(Z) (cvxpy uses
 !> the original argument X)
-subroutine lsl_canon(id, args, out, cons)
+recursive subroutine lsl_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -633,7 +633,7 @@ call lsl_core(x, k, out, cons)
 if (.false.) out = args(1)
 end subroutine lsl_canon
 
-subroutine lsl_core(x, k, out, cons)
+recursive subroutine lsl_core(x, k, out, cons)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: k
 type(expr), intent(out) :: out
@@ -647,7 +647,7 @@ out = k*t + trace(z)
 end subroutine lsl_core
 
 !> sigma_max_canon: t with PSD([t I, A; A', t I])
-subroutine smax_canon(id, args, out, cons)
+recursive subroutine smax_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -665,7 +665,7 @@ if (.false.) out%id = id
 end subroutine smax_canon
 
 !> normNuc_canon: U, V symmetric with [U, A; A', V] psd, (trace(U) + trace(V))/2
-subroutine nuc_canon(id, args, out, cons)
+recursive subroutine nuc_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -685,7 +685,7 @@ end subroutine nuc_canon
 
 !> log_det_canon: z (upper triangle of Z, row by row), D = diag(diag(Z)),
 !> PSD([D, Z; Z', A]), log_canon(diag(Z)) = t, sum(t)
-subroutine logdet_canon(id, args, out, cons)
+recursive subroutine logdet_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -718,7 +718,7 @@ cons = [psd(bmat(blocks)), expcone(t, ones_n(n), d)]
 out = sum(t)
 if (.false.) out%id = id
 contains
-   type(expr) function ones_n(m) result(e)
+   recursive type(expr) function ones_n(m) result(e)
    integer, intent(in) :: m
    real(kind=dp), allocatable :: o(:, :)
    allocate (o(m, 1))
@@ -729,7 +729,7 @@ end subroutine logdet_canon
 
 !> matrix_frac_canon: T symmetric with PSD([P, X; X', T]) (and upper_tri(P) ==
 !> upper_tri(P') if P is not known to be symmetric), trace(T)
-subroutine mfrac_canon(id, args, out, cons)
+recursive subroutine mfrac_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -749,7 +749,7 @@ if (.false.) out%id = id
 end subroutine mfrac_canon
 
 !> tr_inv_canon: u_i with [X, e_i; e_i', u_i] psd, sum(u_i)
-subroutine trinv_canon(id, args, out, cons)
+recursive subroutine trinv_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -782,7 +782,7 @@ end subroutine trinv_canon
 !> von_neumann_entr_canon: eigenvalue majorization by x (lambda_sum_largest(N, r) <=
 !> sum(x(1:r)), trace(N) == sum(x), x decreasing) and t <= sum(entr(x)); with quad_approx
 !> the exponential cone is replaced by RelEntrConeQuad_canon
-subroutine vne_canon(id, args, out, cons)
+recursive subroutine vne_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -819,7 +819,7 @@ end subroutine vne_canon
 
 !> cvxpy's rotated_quad_cone(X, y, z): ||X(i, :)||^2 <= y(i) z(i) as
 !> SOC(y + z, [y - z, 2 X], axis 1)
-type(constraint) function rotated_quad_cone(xm, y, z) result(c)
+recursive type(constraint) function rotated_quad_cone(xm, y, z) result(c)
 type(expr), intent(in) :: xm, y, z
 integer :: m
 m = nsize(y)
@@ -829,7 +829,7 @@ end function rotated_quad_cone
 
 !> RelEntrConeQuad_canon: the quadrature approximation of x log(x/y) <= z (vectors of size
 !> n, as columns): lead constraint first, then the others
-subroutine rel_entr_cone_quad(x, y, z, m, k, cons)
+recursive subroutine rel_entr_cone_quad(x, y, z, m, k, cons)
 type(expr), intent(in) :: x, y, z
 integer, intent(in) :: m, k
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -856,7 +856,7 @@ do i = 0, m - 1
 end do
 contains
    !> row i (0-based) of a matrix variable as a column
-   type(expr) function row(a, i0) result(e)
+   recursive type(expr) function row(a, i0) result(e)
    type(expr), intent(in) :: a
    integer, intent(in) :: i0
    e = reshape(slice(a, i0 + 1, i0 + 1, 1, ncols(a)), [ncols(a), 1])
@@ -867,7 +867,7 @@ end subroutine rel_entr_cone_quad
 !> lead Zero(sum_i w_i T_i + epi/2^k), Zero(Z_0 - kron(I, Y)),
 !> [Z_i, Z_i+1; Z_i+1', kron(X, I)] psd, [Z_k - kron(X, I) - T_i, -sqrt(t_i) T_i;
 !> -sqrt(t_i) T_i', kron(X, I) - t_i T_i] psd; objective e' epi e, e = vec(I)
-subroutine qre_canon(id, args, out, cons)
+recursive subroutine qre_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out

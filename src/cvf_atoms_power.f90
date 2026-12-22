@@ -36,7 +36,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 type(atom_rules) :: r
 if (k_power > 0) return
 r = atom_rules()
@@ -75,43 +75,43 @@ k_geo_mean = register_atom(r)
 call register_canon(k_geo_mean, cone=geo_mean_canon)
 end subroutine init_atoms
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-logical function yes(id, i)
+recursive logical function yes(id, i)
 integer, intent(in) :: id, i
 yes = .true.
 if (.false.) yes = id + i > 0
 end function yes
 
-logical function no(id, i)
+recursive logical function no(id, i)
 integer, intent(in) :: id, i
 no = .false.
 if (.false.) no = id + i > 0
 end function no
 
-logical function arg_nonneg(id, i)
+recursive logical function arg_nonneg(id, i)
 integer, intent(in) :: id, i
 arg_nonneg = is_nonneg_id(pool(id)%args(1))
 if (.false.) arg_nonneg = i > 0
 end function arg_nonneg
 
-logical function arg_nonpos(id, i)
+recursive logical function arg_nonpos(id, i)
 integer, intent(in) :: id, i
 arg_nonpos = is_nonpos_id(pool(id)%args(1))
 if (.false.) arg_nonpos = i > 0
 end function arg_nonpos
 
-subroutine nonneg_sign(id, nn, np)
+recursive subroutine nonneg_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -119,7 +119,7 @@ np = .false.
 if (.false.) nn = id > 0
 end subroutine nonneg_sign
 
-function ones(m, n) result(e)
+recursive function ones(m, n) result(e)
 integer, intent(in) :: m, n
 type(expr) :: e
 real(kind=dp), allocatable :: a(:, :)
@@ -130,7 +130,7 @@ end function ones
 
 !> the variable of a quadratic term: x itself if a variable without a dimension-reducing
 !> attribute, otherwise a new variable t with x == t
-subroutine quad_variable(x, t, cons)
+recursive subroutine quad_variable(x, t, cons)
 type(expr), intent(in) :: x
 type(expr), intent(out) :: t
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -149,7 +149,7 @@ end subroutine quad_variable
 !> for p not an even integer the domain is x >= 0 (enforced by the canonicalization).
 !> approx (default .true.): cvxpy's PowerApprox, p replaced by a rational with denominator
 !> up to max_denom (default 1024), SOC constraints; .false.: power cones.
-type(expr) function power(x, p, max_denom, approx) result(e)
+recursive type(expr) function power(x, p, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p
 integer, intent(in), optional :: max_denom
@@ -182,35 +182,35 @@ end if
 end function power
 
 !> x^2 elementwise
-type(expr) function square(x) result(e)
+recursive type(expr) function square(x) result(e)
 type(expr), intent(in) :: x
 e = power(x, 2.0_dp)
 end function square
 
 !> sqrt(x) elementwise (concave, x >= 0)
-type(expr) function sqrt_e(x) result(e)
+recursive type(expr) function sqrt_e(x) result(e)
 type(expr), intent(in) :: x
 e = power(x, 0.5_dp)
 end function sqrt_e
 
 !> 1/x elementwise (convex, x > 0)
-type(expr) function inv_pos(x) result(e)
+recursive type(expr) function inv_pos(x) result(e)
 type(expr), intent(in) :: x
 e = power(x, -1.0_dp)
 end function inv_pos
 
-real(kind=dp) function p_used(id)
+recursive real(kind=dp) function p_used(id)
 integer, intent(in) :: id
 p_used = pool(id)%rpar(1)
 end function p_used
 
-real(kind=dp) function p_orig(id)
+recursive real(kind=dp) function p_orig(id)
 integer, intent(in) :: id
 p_orig = pool(id)%rpar(2)
 end function p_orig
 
 !> p_used is an integer power of 2 (cvxpy's is_power2 on the int returned by pow_high)
-logical function p_power2(id)
+recursive logical function p_power2(id)
 integer, intent(in) :: id
 real(kind=dp) :: p
 integer(kind=i8) :: k
@@ -222,17 +222,17 @@ if (p >= 1.0_dp .and. p == aint(p) .and. p < 1.0e18_dp) then
 end if
 end function p_power2
 
-logical function power_convex(id)
+recursive logical function power_convex(id)
 integer, intent(in) :: id
 power_convex = p_orig(id) <= 0.0_dp .or. p_orig(id) >= 1.0_dp
 end function power_convex
 
-logical function power_concave(id)
+recursive logical function power_concave(id)
 integer, intent(in) :: id
 power_concave = p_orig(id) >= 0.0_dp .and. p_orig(id) <= 1.0_dp
 end function power_concave
 
-logical function power_incr(id, i)
+recursive logical function power_incr(id, i)
 integer, intent(in) :: id, i
 real(kind=dp) :: p
 p = p_used(id)
@@ -249,7 +249,7 @@ else
 end if
 end function power_incr
 
-logical function power_decr(id, i)
+recursive logical function power_decr(id, i)
 integer, intent(in) :: id, i
 real(kind=dp) :: p
 p = p_used(id)
@@ -266,7 +266,7 @@ else
 end if
 end function power_decr
 
-subroutine power_sign(id, nn, np)
+recursive subroutine power_sign(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 if (p_orig(id) == 1.0_dp) then
@@ -278,7 +278,7 @@ else
 end if
 end subroutine power_sign
 
-logical function power_quadratic(id)
+recursive logical function power_quadratic(id)
 integer, intent(in) :: id
 real(kind=dp) :: p
 p = p_used(id)
@@ -293,7 +293,7 @@ else
 end if
 end function power_quadratic
 
-logical function power_quad_term(id)
+recursive logical function power_quad_term(id)
 integer, intent(in) :: id
 real(kind=dp) :: p
 p = p_used(id)
@@ -304,7 +304,7 @@ else
 end if
 end function power_quad_term
 
-function power_numeric(id, vals) result(v)
+recursive function power_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -318,7 +318,7 @@ end if
 end function power_numeric
 
 !> cvxpy's power_approx_canon / power_exact_canon
-subroutine power_cone_canon(id, args, out, cons)
+recursive subroutine power_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -369,7 +369,7 @@ out = t
 end subroutine power_cone_canon
 
 !> cvxpy's quad power_canon: SymbolicQuadForm(x, I) for p = 2 (cone path for other p)
-subroutine power_quad_canon(id, args, out, cons)
+recursive subroutine power_quad_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -389,7 +389,7 @@ end subroutine power_quad_canon
 
 !> the Huber function elementwise (cvxpy's huber, twice scipy's): x^2 for |x| <= M,
 !> 2 M |x| - M^2 otherwise; M >= 0 (default 1)
-type(expr) function huber(x, m) result(e)
+recursive type(expr) function huber(x, m) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in), optional :: m
 real(kind=dp) :: mm
@@ -401,12 +401,12 @@ if (mm < 0.0_dp) call raise_error(cvf_value_error, &
 e%id = new_node(k_huber, nrows(x), ncols(x), args=[x%id], rpar=[mm])
 end function huber
 
-logical function huber_quadratic(id)
+recursive logical function huber_quadratic(id)
 integer, intent(in) :: id
 huber_quadratic = is_affine_id(pool(id)%args(1))
 end function huber_quadratic
 
-function huber_numeric(id, vals) result(v)
+recursive function huber_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -417,7 +417,7 @@ end function huber_numeric
 
 !> cvxpy's huber_canon: n^2 + 2 M |s| with x == s + n (n^2 by the SOC of power_approx_canon,
 !> or SymbolicQuadForm on the quadratic path)
-subroutine huber_canon(id, args, out, cons, quad)
+recursive subroutine huber_canon(id, args, out, cons, quad)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -444,7 +444,7 @@ out = n2 + (2.0_dp*m)*abs_s
 cons = [csq, cabs, args(1) == s + nv]
 end subroutine huber_canon
 
-subroutine huber_cone_canon(id, args, out, cons)
+recursive subroutine huber_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -452,7 +452,7 @@ type(constraint), allocatable, intent(out) :: cons(:)
 call huber_canon(id, args, out, cons, .false.)
 end subroutine huber_cone_canon
 
-subroutine huber_quad_canon(id, args, out, cons)
+recursive subroutine huber_quad_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -463,7 +463,7 @@ end subroutine huber_quad_canon
 ! ================================ geo_mean ===============================================
 
 !> the geometric mean of the entries of x (concave, x >= 0), or along dim
-type(expr) function geo_mean_e(x, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function geo_mean_e(x, dim, keepdims, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim, max_denom
 logical, intent(in), optional :: keepdims, approx
@@ -475,7 +475,7 @@ end function geo_mean_e
 
 !> the weighted geometric mean prod x_i^(p_i/sum(p)), real weights p >= 0 (cvxpy's float
 !> weights: each p_i/sum(p) is approximated by a fraction with denominator <= max_denom)
-type(expr) function geo_mean_r(x, p, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function geo_mean_r(x, p, dim, keepdims, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p(:)
 integer, intent(in), optional :: dim, max_denom
@@ -484,7 +484,7 @@ e = geo_mean_w(x, p, .false., dim, keepdims, max_denom, approx)
 end function geo_mean_r
 
 !> the weighted geometric mean with integer weights p >= 0 (represented exactly)
-type(expr) function geo_mean_i(x, p, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function geo_mean_i(x, p, dim, keepdims, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 integer, intent(in) :: p(:)
 integer, intent(in), optional :: dim, max_denom
@@ -492,7 +492,7 @@ logical, intent(in), optional :: keepdims, approx
 e = geo_mean_w(x, real(p, dp), .true., dim, keepdims, max_denom, approx)
 end function geo_mean_i
 
-integer function reduced_size(x, d) result(n)
+recursive integer function reduced_size(x, d) result(n)
 type(expr), intent(in) :: x
 integer, intent(in) :: d
 select case (d)
@@ -505,7 +505,7 @@ case default
 end select
 end function reduced_size
 
-type(expr) function geo_mean_w(x, p, int_weights, dim, keepdims, max_denom, approx) result(e)
+recursive type(expr) function geo_mean_w(x, p, int_weights, dim, keepdims, max_denom, approx) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: p(:)
 logical, intent(in) :: int_weights
@@ -538,7 +538,7 @@ e%id = new_node(k_geo_mean, m, n, args=[x%id], ipar=[d, merge(1, 0, keep), size(
 end function geo_mean_w
 
 !> the weights and the kept entries of a geo_mean node
-subroutine gm_data(id, w, kept)
+recursive subroutine gm_data(id, w, kept)
 integer, intent(in) :: id
 type(fraction), allocatable, intent(out) :: w(:)
 integer, allocatable, intent(out) :: kept(:)
@@ -554,12 +554,12 @@ nred = ip(4 + 2*nw)
 kept = pack([(i, i=1, nred)], ip(5 + 2*nw:4 + 2*nw + nred) == 1)
 end subroutine gm_data
 
-logical function geo_mean_convex(id)
+recursive logical function geo_mean_convex(id)
 integer, intent(in) :: id
 geo_mean_convex = pool(id)%ipar(3) == 1
 end function geo_mean_convex
 
-function geo_mean_numeric(id, vals) result(v)
+recursive function geo_mean_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -587,7 +587,7 @@ case default
 end select
 v = reshape(r, [pool(id)%rows, pool(id)%cols])
 contains
-   function pack_kept(x) result(y)
+   recursive function pack_kept(x) result(y)
    real(kind=dp), intent(in) :: x(:)
    real(kind=dp), allocatable :: y(:)
    y = x(kept)
@@ -595,7 +595,7 @@ contains
 end function geo_mean_numeric
 
 !> cvxpy's geo_mean_approx_canon: t with gm_constrs(t, [kept rows of the aligned x], w)
-subroutine geo_mean_canon(id, args, out, cons)
+recursive subroutine geo_mean_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -635,14 +635,14 @@ if (nrows(out) /= rm .or. ncols(out) /= rn) out = reshape(out, [rm, rn])
 end subroutine geo_mean_canon
 
 !> cvxpy's harmonic_mean(x) = size(x) pnorm(x, -1)
-type(expr) function harmonic_mean(x) result(e)
+recursive type(expr) function harmonic_mean(x) result(e)
 type(expr), intent(in) :: x
 e = real(nsize(x), dp)*pnorm(x, -1.0_dp)
 end function harmonic_mean
 
 !> cvxpy's inv_prod(x) = power(geo_mean(x), -size(x)): the reciprocal of the product of the
 !> entries of x > 0
-type(expr) function inv_prod(x) result(e)
+recursive type(expr) function inv_prod(x) result(e)
 type(expr), intent(in) :: x
 e = power(geo_mean(x), -real(nsize(x), dp))
 end function inv_prod

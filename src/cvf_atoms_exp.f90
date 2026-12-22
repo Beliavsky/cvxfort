@@ -54,7 +54,7 @@ end interface
 
 contains
 
-subroutine init_atoms()
+recursive subroutine init_atoms()
 if (k_exp > 0) return
 k_exp = reg('exp', always, never, always2, never2, s_nonneg, exp_numeric)
 call register_canon(k_exp, cone=exp_canon)
@@ -83,7 +83,7 @@ k_ncdf = reg('normcdf', never, never, always2, never2, s_nonneg, ncdf_numeric)
 end subroutine init_atoms
 
 !> register an atom with its rules
-integer function reg(name, cvx, ccv, incr, decr, sgn, numeric, quad_term) result(k)
+recursive integer function reg(name, cvx, ccv, incr, decr, sgn, numeric, quad_term) result(k)
 character(len=*), intent(in) :: name
 procedure(node_pred) :: cvx, ccv
 procedure(node_arg_pred) :: incr, decr
@@ -105,42 +105,42 @@ end function reg
 
 ! ================================ common rules ===========================================
 
-logical function always(id)
+recursive logical function always(id)
 integer, intent(in) :: id
 always = .true.
 if (.false.) always = id > 0
 end function always
 
-logical function never(id)
+recursive logical function never(id)
 integer, intent(in) :: id
 never = .false.
 if (.false.) never = id > 0
 end function never
 
-logical function always2(id, i)
+recursive logical function always2(id, i)
 integer, intent(in) :: id, i
 always2 = .true.
 if (.false.) always2 = id + i > 0
 end function always2
 
-logical function never2(id, i)
+recursive logical function never2(id, i)
 integer, intent(in) :: id, i
 never2 = .false.
 if (.false.) never2 = id + i > 0
 end function never2
 
-logical function arg_nonneg(id)
+recursive logical function arg_nonneg(id)
 integer, intent(in) :: id
 arg_nonneg = is_nonneg_id(pool(id)%args(1))
 end function arg_nonneg
 
-logical function rel_decr(id, i)
+recursive logical function rel_decr(id, i)
 integer, intent(in) :: id, i
 rel_decr = i == 2
 if (.false.) rel_decr = id > 0
 end function rel_decr
 
-subroutine s_nonneg(id, nn, np)
+recursive subroutine s_nonneg(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .true.
@@ -148,7 +148,7 @@ np = .false.
 if (.false.) nn = id > 0
 end subroutine s_nonneg
 
-subroutine s_nonpos(id, nn, np)
+recursive subroutine s_nonpos(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .false.
@@ -156,7 +156,7 @@ np = .true.
 if (.false.) nn = id > 0
 end subroutine s_nonpos
 
-subroutine s_unknown(id, nn, np)
+recursive subroutine s_unknown(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = .false.
@@ -165,14 +165,14 @@ if (.false.) nn = id > 0
 end subroutine s_unknown
 
 !> the sign of the argument (log1p, xexp)
-subroutine s_arg(id, nn, np)
+recursive subroutine s_arg(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = is_nonneg_id(pool(id)%args(1))
 np = is_nonpos_id(pool(id)%args(1))
 end subroutine s_arg
 
-subroutine s_lse(id, nn, np)
+recursive subroutine s_lse(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = is_nonneg_id(pool(id)%args(1))
@@ -180,7 +180,7 @@ np = .false.
 end subroutine s_lse
 
 !> loggamma = maximum(...): nonnegative when an argument of the maximum is, i.e. x <= 0
-subroutine s_loggamma(id, nn, np)
+recursive subroutine s_loggamma(id, nn, np)
 integer, intent(in) :: id
 logical, intent(out) :: nn, np
 nn = is_nonpos_id(pool(id)%args(1))
@@ -190,7 +190,7 @@ end subroutine s_loggamma
 ! ================================ helpers ================================================
 
 !> a constant array of ones
-type(expr) function ones_const(m, n) result(e)
+recursive type(expr) function ones_const(m, n) result(e)
 integer, intent(in) :: m, n
 real(kind=dp), allocatable :: a(:, :)
 allocate (a(m, n))
@@ -199,7 +199,7 @@ e = constant(a)
 end function ones_const
 
 !> cvxpy's promote(x, shape): broadcast a scalar
-type(expr) function prom(x, m, n) result(e)
+recursive type(expr) function prom(x, m, n) result(e)
 type(expr), intent(in) :: x
 integer, intent(in) :: m, n
 if (nrows(x) == m .and. ncols(x) == n) then
@@ -211,7 +211,7 @@ end function prom
 
 !> cvxpy's gm(t, x, y) of utilities/power_tools.py: t <= sqrt(x y) elementwise, as
 !> SOC(vec(x + y), [vec(x - y)'; vec(2 t)'], axis 0)
-type(constraint) function gm_soc(t, x, y) result(c)
+recursive type(constraint) function gm_soc(t, x, y) result(c)
 type(expr), intent(in) :: t, x, y
 integer :: n
 n = nsize(t)
@@ -219,7 +219,7 @@ c = soc(reshape(x + y, [n, 1]), vstack([reshape(x - y, [1, n]), reshape(2.0_dp*t
 end function gm_soc
 
 !> shape of the elementwise broadcast of x and y
-subroutine bshape(x, y, m, n)
+recursive subroutine bshape(x, y, m, n)
 type(expr), intent(in) :: x, y
 integer, intent(out) :: m, n
 if (nrows(x) == nrows(y) .and. ncols(x) == ncols(y)) then
@@ -239,7 +239,7 @@ end if
 end subroutine bshape
 
 !> value broadcast to (m, n)
-function bval(a, m, n) result(v)
+recursive function bval(a, m, n) result(v)
 real(kind=dp), intent(in) :: a(:, :)
 integer, intent(in) :: m, n
 real(kind=dp), allocatable :: v(:, :)
@@ -251,13 +251,13 @@ else
 end if
 end function bval
 
-type(expr) function unary(k, x) result(e)
+recursive type(expr) function unary(k, x) result(e)
 integer, intent(in) :: k
 type(expr), intent(in) :: x
 e%id = new_node(k, nrows(x), ncols(x), args=[x%id])
 end function unary
 
-type(expr) function binary(k, x, y) result(e)
+recursive type(expr) function binary(k, x, y) result(e)
 integer, intent(in) :: k
 type(expr), intent(in) :: x, y
 integer :: m, n
@@ -294,71 +294,71 @@ end function entr_r
 ! ================================ constructors ===========================================
 
 !> elementwise exponential
-type(expr) function exp_e(x) result(e)
+recursive type(expr) function exp_e(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_exp, x)
 end function exp_e
 
 !> elementwise natural logarithm (concave, x > 0)
-type(expr) function log_e(x) result(e)
+recursive type(expr) function log_e(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_log, x)
 end function log_e
 
 !> elementwise entropy -x log x (concave)
-type(expr) function entr(x) result(e)
+recursive type(expr) function entr(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_entr, x)
 end function entr
 
 !> elementwise x log(x/y) - x + y (convex)
-type(expr) function kl_div_ee(x, y) result(e)
+recursive type(expr) function kl_div_ee(x, y) result(e)
 type(expr), intent(in) :: x, y
 call init_atoms()
 e = binary(k_kl, x, y)
 end function kl_div_ee
 
-type(expr) function kl_div_er1(x, y) result(e)
+recursive type(expr) function kl_div_er1(x, y) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: y(:)
 e = kl_div_ee(x, constant(y))
 end function kl_div_er1
 
-type(expr) function kl_div_r1e(x, y) result(e)
+recursive type(expr) function kl_div_r1e(x, y) result(e)
 real(kind=dp), intent(in) :: x(:)
 type(expr), intent(in) :: y
 e = kl_div_ee(constant(x), y)
 end function kl_div_r1e
 
-type(expr) function kl_div_er0(x, y) result(e)
+recursive type(expr) function kl_div_er0(x, y) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: y
 e = kl_div_ee(x, constant(y))
 end function kl_div_er0
 
 !> elementwise relative entropy x log(x/y) (convex, decreasing in y)
-type(expr) function rel_entr_ee(x, y) result(e)
+recursive type(expr) function rel_entr_ee(x, y) result(e)
 type(expr), intent(in) :: x, y
 call init_atoms()
 e = binary(k_rel, x, y)
 end function rel_entr_ee
 
-type(expr) function rel_entr_er1(x, y) result(e)
+recursive type(expr) function rel_entr_er1(x, y) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: y(:)
 e = rel_entr_ee(x, constant(y))
 end function rel_entr_er1
 
-type(expr) function rel_entr_r1e(x, y) result(e)
+recursive type(expr) function rel_entr_r1e(x, y) result(e)
 real(kind=dp), intent(in) :: x(:)
 type(expr), intent(in) :: y
 e = rel_entr_ee(constant(x), y)
 end function rel_entr_r1e
 
-type(expr) function rel_entr_er0(x, y) result(e)
+recursive type(expr) function rel_entr_er0(x, y) result(e)
 type(expr), intent(in) :: x
 real(kind=dp), intent(in) :: y
 e = rel_entr_ee(x, constant(y))
@@ -366,7 +366,7 @@ end function rel_entr_er0
 
 !> log(sum(exp(x))) of all entries, or along dim (1: each column, cvxpy's axis=0; 2: each
 !> row, axis=1); the result of a reduction is a column, or a row for dim = 1 and keepdims
-type(expr) function log_sum_exp(x, dim, keepdims) result(e)
+recursive type(expr) function log_sum_exp(x, dim, keepdims) result(e)
 type(expr), intent(in) :: x
 integer, intent(in), optional :: dim
 logical, intent(in), optional :: keepdims
@@ -395,21 +395,21 @@ end select
 end function log_sum_exp
 
 !> elementwise log(1 + exp(x)) (convex, increasing)
-type(expr) function logistic(x) result(e)
+recursive type(expr) function logistic(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_logistic, x)
 end function logistic
 
 !> elementwise log(1 + x) (concave, increasing)
-type(expr) function log1p(x) result(e)
+recursive type(expr) function log1p(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_log1p, x)
 end function log1p
 
 !> elementwise x exp(x) (convex for x >= 0, increasing)
-type(expr) function xexp(x) result(e)
+recursive type(expr) function xexp(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_xexp, x)
@@ -418,7 +418,7 @@ end function xexp
 !> elementwise log of the gamma function, cvxpy's piecewise approximation (a maximum of
 !> affine pieces, -0.577216 x - log x and 0.918939 - x - entr(x) - 0.5 log x); convex for
 !> affine x
-type(expr) function loggamma(x) result(e)
+recursive type(expr) function loggamma(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_loggamma, x)
@@ -426,14 +426,14 @@ end function loggamma
 
 !> elementwise log of the standard normal cdf, cvxpy's quadratic approximation (accurate on
 !> [-4, 4]); concave and increasing
-type(expr) function log_normcdf(x) result(e)
+recursive type(expr) function log_normcdf(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_lncdf, x)
 end function log_normcdf
 
 !> elementwise standard normal cdf (neither convex nor concave: not usable in DCP problems)
-type(expr) function normcdf(x) result(e)
+recursive type(expr) function normcdf(x) result(e)
 type(expr), intent(in) :: x
 call init_atoms()
 e = unary(k_ncdf, x)
@@ -441,7 +441,7 @@ end function normcdf
 
 ! ================================ numeric values =========================================
 
-function exp_numeric(id, vals) result(v)
+recursive function exp_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -449,7 +449,7 @@ v = exp(vals(1)%a)
 if (.false.) v = id
 end function exp_numeric
 
-function log_numeric(id, vals) result(v)
+recursive function log_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -464,7 +464,7 @@ end where
 if (.false.) v = id
 end function log_numeric
 
-function entr_numeric(id, vals) result(v)
+recursive function entr_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -473,7 +473,7 @@ if (.false.) v = id
 end function entr_numeric
 
 !> scipy's kl_div: x log(x/y) - x + y (x, y > 0), y (x = 0, y >= 0), inf otherwise
-function kl_numeric(id, vals) result(v)
+recursive function kl_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -491,7 +491,7 @@ end where
 end function kl_numeric
 
 !> scipy's rel_entr: x log(x/y) (x, y > 0), 0 (x = 0, y >= 0), inf otherwise
-function rel_numeric(id, vals) result(v)
+recursive function rel_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -508,7 +508,7 @@ elsewhere
 end where
 end function rel_numeric
 
-function lse_numeric(id, vals) result(v)
+recursive function lse_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -534,7 +534,7 @@ case (2)
    end do
 end select
 contains
-   real(kind=dp) function lse(z)
+   recursive real(kind=dp) function lse(z)
    real(kind=dp), intent(in) :: z(:)
    real(kind=dp) :: zm
    zm = maxval(z)
@@ -546,7 +546,7 @@ contains
    end function lse
 end function lse_numeric
 
-function logistic_numeric(id, vals) result(v)
+recursive function logistic_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -554,7 +554,7 @@ v = max(vals(1)%a, 0.0_dp) + log1p_r(exp(-abs(vals(1)%a)))
 if (.false.) v = id
 end function logistic_numeric
 
-function log1p_numeric(id, vals) result(v)
+recursive function log1p_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -562,7 +562,7 @@ v = log1p_r(vals(1)%a)
 if (.false.) v = id
 end function log1p_numeric
 
-function xexp_numeric(id, vals) result(v)
+recursive function xexp_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -571,7 +571,7 @@ if (.false.) v = id
 end function xexp_numeric
 
 !> the value of cvxpy's loggamma expression (the maximum of its ten pieces)
-function loggamma_numeric(id, vals) result(v)
+recursive function loggamma_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -599,7 +599,7 @@ if (.false.) v = id
 end function loggamma_numeric
 
 !> the value of cvxpy's log_normcdf expression: -sum_i (max(sqrt(c_i) (b_i - x), 0))^2
-function lncdf_numeric(id, vals) result(v)
+recursive function lncdf_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -613,7 +613,7 @@ end do
 if (.false.) v = id
 end function lncdf_numeric
 
-function ncdf_numeric(id, vals) result(v)
+recursive function ncdf_numeric(id, vals) result(v)
 integer, intent(in) :: id
 type(dense_array), intent(in) :: vals(:)
 real(kind=dp), allocatable :: v(:, :)
@@ -624,7 +624,7 @@ end function ncdf_numeric
 ! ================================ canonicalizers =========================================
 
 !> exp_canon: t with ExpCone(x, 1, t)
-subroutine exp_canon(id, args, out, cons)
+recursive subroutine exp_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -635,7 +635,7 @@ n = pool(id)%cols
 call exp_canon_x(args(1), m, n, out, cons)
 end subroutine exp_canon
 
-subroutine exp_canon_x(x, m, n, t, cons)
+recursive subroutine exp_canon_x(x, m, n, t, cons)
 type(expr), intent(in) :: x
 integer, intent(in) :: m, n
 type(expr), intent(out) :: t
@@ -647,7 +647,7 @@ cons = [expcone(xp, ones_const(m, n), t)]
 end subroutine exp_canon_x
 
 !> log_canon: t with ExpCone(t, 1, x)
-subroutine log_canon(id, args, out, cons)
+recursive subroutine log_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -655,7 +655,7 @@ type(constraint), allocatable, intent(out) :: cons(:)
 call log_canon_x(args(1), pool(id)%rows, pool(id)%cols, out, cons)
 end subroutine log_canon
 
-subroutine log_canon_x(x, m, n, t, cons)
+recursive subroutine log_canon_x(x, m, n, t, cons)
 type(expr), intent(in) :: x
 integer, intent(in) :: m, n
 type(expr), intent(out) :: t
@@ -665,7 +665,7 @@ cons = [expcone(t, ones_const(m, n), x)]
 end subroutine log_canon_x
 
 !> log1p_canon: log_canon of x + 1
-subroutine log1p_canon(id, args, out, cons)
+recursive subroutine log1p_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -677,7 +677,7 @@ call log_canon_x(args(1) + 1.0_dp, m, n, out, cons)
 end subroutine log1p_canon
 
 !> entr_canon: t with ExpCone(t, x, 1)
-subroutine entr_canon(id, args, out, cons)
+recursive subroutine entr_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -688,7 +688,7 @@ n = pool(id)%cols
 call entr_canon_x(args(1), m, n, out, cons)
 end subroutine entr_canon
 
-subroutine entr_canon_x(x, m, n, t, cons)
+recursive subroutine entr_canon_x(x, m, n, t, cons)
 type(expr), intent(in) :: x
 integer, intent(in) :: m, n
 type(expr), intent(out) :: t
@@ -698,7 +698,7 @@ cons = [expcone(t, x, ones_const(m, n))]
 end subroutine entr_canon_x
 
 !> kl_div_canon: t with ExpCone(t, x, y); y - x - t
-subroutine kl_canon(id, args, out, cons)
+recursive subroutine kl_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -715,7 +715,7 @@ out = y - x - t
 end subroutine kl_canon
 
 !> rel_entr_canon: t with ExpCone(t, x, y); -t
-subroutine rel_canon(id, args, out, cons)
+recursive subroutine rel_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -732,7 +732,7 @@ out = -t
 end subroutine rel_canon
 
 !> logistic_canon: t0 with exp(-t0) + exp(x - t0) <= 1
-subroutine logistic_canon(id, args, out, cons)
+recursive subroutine logistic_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -750,7 +750,7 @@ out = t0
 end subroutine logistic_canon
 
 !> log_sum_exp_canon: t with sum(exp(x - t)) <= 1 (along the reduced dimension)
-subroutine lse_canon(id, args, out, cons)
+recursive subroutine lse_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -787,7 +787,7 @@ end subroutine lse_canon
 
 !> xexp_canon: t, u >= 0 with power_approx_canon(x^2) (t2 with gm(x, t2, 1)),
 !> ExpCone(u, x, t), u >= t2, x >= 0
-subroutine xexp_canon(id, args, out, cons)
+recursive subroutine xexp_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -808,7 +808,7 @@ end subroutine xexp_canon
 !> pieces (in the order of the expression tree; the second log(x) is the same subexpression,
 !> which cvxpy's common-subexpression cache of Dcp2Cone canonicalizes once), then
 !> maximum_canon: t >= each piece
-subroutine loggamma_canon(id, args, out, cons)
+recursive subroutine loggamma_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -840,7 +840,7 @@ out = t
 end subroutine loggamma_canon
 
 !> y = A (b 1' - 1 vec(x)') (7 x size(x)), the argument of the maximum in log_normcdf
-type(expr) function lncdf_y(x) result(y)
+recursive type(expr) function lncdf_y(x) result(y)
 type(expr), intent(in) :: x
 real(kind=dp) :: a(7, 7)
 real(kind=dp), allocatable :: bm(:, :)
@@ -856,7 +856,7 @@ y = a .mm. (constant(bm) - (ones_const(7, 1) .mm. reshape(x, [1, n])))
 end function lncdf_y
 
 !> maximum_canon of maximum(y, 0): t with t >= y, t >= 0
-subroutine lncdf_max(x, t, cons)
+recursive subroutine lncdf_max(x, t, cons)
 type(expr), intent(in) :: x
 type(expr), intent(out) :: t
 type(constraint), allocatable, intent(out) :: cons(:)
@@ -868,7 +868,7 @@ end subroutine lncdf_max
 
 !> conic path: maximum_canon, then power_approx_canon of the square (gm(t, t2, 1)), and
 !> reshape(-sum(t2, axis=0))
-subroutine lncdf_cone_canon(id, args, out, cons)
+recursive subroutine lncdf_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
@@ -885,7 +885,7 @@ end subroutine lncdf_cone_canon
 
 !> quadratic path: maximum_canon, then the quadratic power_canon of the square (a new
 !> variable t3 == t, since the argument is not a variable, and SymbolicQuadForm(t3, I))
-subroutine lncdf_quad_canon(id, args, out, cons)
+recursive subroutine lncdf_quad_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
