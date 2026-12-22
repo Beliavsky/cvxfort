@@ -14,6 +14,10 @@
 !> symmetric; sym_expr reproduces cvxpy's is_symmetric rules for that decision (symmetric
 !> leaves and constants, sums, scalar multiples, negation, transpose, diag of a vector), so
 !> that the constraints are the same as cvxpy's.
+!>
+!> DPP: no canonicalizer reads the value of an argument, and no rule requires a constant
+!> argument (MatrixFrac's is_quadratic / has_quadratic_term test is_constant_id, which is
+!> false for parameters in the DPP scope), so parameter-affine arguments are allowed.
 module cvf_atoms_psd
 use cvf_kinds, only: dp, nan, pos_inf, neg_inf, raise_error, cvf_value_error
 use cvf_sparse, only: csc_matrix, csc_from_dense

@@ -12,10 +12,17 @@ use cvf_atoms_quad
 use cvf_atoms_exp
 use cvf_atoms_psd
 use cvf_problem
+use cvf_canon, only: num_canonicalizations
 use cvf_test_utils, only: load_reference, ref, ref_matrix, has_ref, check, check_true, &
    finish_tests
 implicit none
 real(kind=dp), parameter :: dtol = 1.0e-10_dp, stol = 2.0e-6_dp
+!> tolerance of the variables and duals of problems with exponential cones (and flat
+!> optima): the objective is accurate to the solver tolerance eps, the variables only to
+!> about sqrt(eps), and the Fortran Clarabel stops at other iterates than the Python one
+!> (e.g. maximize sum(log1p(x)) - c'x at tolerances 1e-10: x(1) = 0.9999946 against the exact
+!> 1, objective error 4e-12), so the solutions are compared to 1e-4
+real(kind=dp), parameter :: etol = 1.0e-4_dp
 
 call load_reference('test/reference_atoms_exp_psd.txt')
 call test_values()
@@ -26,18 +33,21 @@ call test_approx_problems()
 call test_eig_problems()
 call test_matrix_problems()
 call test_quantum_problems()
+call test_dpp_atoms()
 call finish_tests('test_atoms_exp_psd')
 
 contains
 
 !> compare the problem data (A and P when the reference has them), solve, compare the
-!> solution; tol: tolerance of the solution (variables and value), dual_tol: of the duals
-subroutine run(name, prob, vars, cons, tol, dual_tol)
+!> solution with cvxpy's at the default tolerances and at tolerances 1e-10.  The optimal
+!> values agree to 2e-6; tol: tolerance of the variables and duals (default 2e-6),
+!> tight_dual_tol: of the duals at tight tolerances (default tol)
+subroutine run(name, prob, vars, cons, tol, tight_dual_tol)
 character(len=*), intent(in) :: name
 type(problem), intent(inout) :: prob
 type(expr), intent(in) :: vars(:)
 type(constraint), intent(in) :: cons(:)
-real(kind=dp), intent(in), optional :: tol, dual_tol
+real(kind=dp), intent(in), optional :: tol, tight_dual_tol
 real(kind=dp) :: st, dt
 type(problem_data) :: data
 type(clarabel_settings) :: tight
@@ -46,7 +56,7 @@ integer :: n, m, k
 st = stol
 if (present(tol)) st = tol
 dt = st
-if (present(dual_tol)) dt = dual_tol
+if (present(tight_dual_tol)) dt = tight_dual_tol
 call prob%get_problem_data(data)
 dims = ref(name//'_dims')
 n = nint(dims(1))
@@ -78,13 +88,14 @@ if (size(data%cones) == size(cf)/3) then
 end if
 call prob%solve()
 call check_true(name//' status '//prob%status, prob%status == 'optimal')
-call check(name//' value', [prob%value], atol=st, rtol=st, expected=ref(name//'_value'))
+call check(name//' value', [prob%value], atol=stol, rtol=stol, &
+   expected=ref(name//'_value'))
 do k = 1, size(vars)
    call check(name//' x'//itoa(k), vars(k)%value_vec(), atol=st, rtol=st, &
       expected=ref(name//'_x'//itoa(k)))
 end do
 do k = 1, size(cons)
-   call check(name//' dual'//itoa(k), cons(k)%dual_vec(), atol=dt, rtol=dt, &
+   call check(name//' dual'//itoa(k), cons(k)%dual_vec(), atol=st, rtol=st, &
       expected=ref(name//'_d'//itoa(k)))
 end do
 ! tight tolerances: the solutions of both versions approach the exact one
@@ -98,11 +109,11 @@ call check_true(name//' tight status '//prob%status, prob%status == 'optimal')
 call check(name//' tight value', [prob%value], atol=stol, rtol=stol, &
    expected=ref(name//'_tvalue'))
 do k = 1, size(vars)
-   call check(name//' tight x'//itoa(k), vars(k)%value_vec(), atol=stol, rtol=stol, &
+   call check(name//' tight x'//itoa(k), vars(k)%value_vec(), atol=st, rtol=st, &
       expected=ref(name//'_tx'//itoa(k)))
 end do
 do k = 1, size(cons)
-   call check(name//' tight dual'//itoa(k), cons(k)%dual_vec(), atol=stol, rtol=stol, &
+   call check(name//' tight dual'//itoa(k), cons(k)%dual_vec(), atol=dt, rtol=dt, &
       expected=ref(name//'_td'//itoa(k)))
 end do
 end subroutine run
@@ -277,46 +288,46 @@ c = ref('expp_in_c')
 x = variable(3)
 cons = [sum(x) <= 1.0_dp]
 prob = problem(minimize(sum(exp(x)) - (c .mm. x)), cons)
-call run('expp', prob, [x], cons, tol=1.0e-5_dp)
+call run('expp', prob, [x], cons, tol=etol)
 ! entropy maximization
 a = ref_matrix('entmax_in_A', 5)
 bb = ref('entmax_in_b')
 x = variable(5)
 cons = [matmul(a, x) == bb, sum(x) == 1.0_dp]
 prob = problem(maximize(sum(entr(x))), cons)
-call run('entmax', prob, [x], cons, tol=1.0e-5_dp)
+call run('entmax', prob, [x], cons, tol=etol)
 ! logistic regression with l2 regularization
 a = ref_matrix('logreg_in_X', 2)
 yd = ref('logreg_in_y')
 w = variable(2)
 b0 = variable()
 prob = problem(minimize(sum(logistic(-(yd*(matmul(a, w) + b0)))) + 0.1_dp*sum_squares(w)))
-call run('logreg', prob, [w, b0], [constraint ::], tol=1.0e-5_dp)
+call run('logreg', prob, [w, b0], [constraint ::], tol=etol)
 ! log_sum_exp
 a = ref_matrix('lse_in_A', 2)
 bb = ref('lse_in_b')
 x = variable(2)
 cons = [sum(x) == 1.0_dp, x >= -2.0_dp]
 prob = problem(minimize(log_sum_exp(matmul(a, x) + bb)), cons)
-call run('lse', prob, [x], cons, tol=1.0e-5_dp)
+call run('lse', prob, [x], cons, tol=etol)
 a = ref_matrix('lseax_in_C', 2)
 xm = variable(3, 2)
 cons = [sum(xm) == 1.0_dp, xm >= -3.0_dp]
 prob = problem(minimize(sum(log_sum_exp(xm - a, dim=1)) + sum(log_sum_exp(xm, dim=2))), &
    cons)
-call run('lseax', prob, [xm], cons, tol=1.0e-5_dp)
+call run('lseax', prob, [xm], cons, tol=etol)
 ! KL-divergence projection, relative entropy
 q = ref('kl_in_q')
 x = variable(4)
 cons = [sum(x) == 1.0_dp, matmul(reshape([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp], [1, 4]), x) &
    == 2.2_dp]
 prob = problem(minimize(sum(kl_div(x, q))), cons)
-call run('kl', prob, [x], cons, tol=1.0e-5_dp)
+call run('kl', prob, [x], cons, tol=etol)
 x = variable(4)
 y = variable(4)
 cons = [sum(x) == 1.0_dp, index(x, 1) >= 0.4_dp, y == q]
 prob = problem(minimize(sum(rel_entr(x, y))), cons)
-call run('relent', prob, [x, y], cons, tol=1.0e-5_dp)
+call run('relent', prob, [x, y], cons, tol=etol)
 end subroutine test_exp_problems
 
 subroutine test_log_problems()
@@ -329,18 +340,18 @@ c = ref('wf_in_alpha')
 x = variable(3)
 cons = [sum(x) == 1.0_dp, x >= 0.0_dp]
 prob = problem(maximize(sum(log(c + x))), cons)
-call run('wf', prob, [x], cons, tol=1.0e-5_dp)
+call run('wf', prob, [x], cons, tol=etol)
 ! log1p
 c = ref('l1p_in_c')
 x = variable(3)
 cons = [x <= 2.0_dp]
 prob = problem(maximize(sum(log1p(x)) - (c .mm. x)), cons)
-call run('l1p', prob, [x], cons, tol=1.0e-5_dp)
+call run('l1p', prob, [x], cons, tol=etol)
 ! xexp
 c = ref('xexp_in_c')
 x = variable(3, nonneg=.true.)
 prob = problem(minimize(sum(xexp(x)) - (c .mm. x)))
-call run('xexp', prob, [x], [constraint ::], tol=1.0e-5_dp)
+call run('xexp', prob, [x], [constraint ::], tol=etol)
 end subroutine test_log_problems
 
 subroutine test_approx_problems()
@@ -351,16 +362,16 @@ type(problem) :: prob
 x = variable(2)
 cons = [sum(x) == 5.0_dp]
 prob = problem(minimize(sum(loggamma(x))), cons)
-call run('lgam', prob, [x], cons, tol=1.0e-5_dp)
+call run('lgam', prob, [x], cons)
 ! log_normcdf in the objective (quadratic path) and in a constraint (conic path)
 x = variable(2)
 cons = [sum(x) <= 1.0_dp]
 prob = problem(maximize(sum(log_normcdf(x))), cons)
-call run('lncdf', prob, [x], cons, tol=1.0e-5_dp)
+call run('lncdf', prob, [x], cons)
 x = variable(2)
 cons = [log_normcdf(x) >= -0.5_dp]
 prob = problem(minimize(sum(x)), cons)
-call run('lncdf2', prob, [x], cons, tol=1.0e-5_dp)
+call run('lncdf2', prob, [x], cons)
 end subroutine test_approx_problems
 
 subroutine test_eig_problems()
@@ -417,13 +428,15 @@ mask = ref_matrix('nuc_in_mask', 3)
 x = variable(3, 3)
 cons = [mask*x == mask*mk]
 prob = problem(minimize(norm_nuc(x)), cons)
-call run('nuc', prob, [x], cons)
+! the dual of the nuclear-norm problem is not unique: at tight tolerances the two solvers
+! stop at different duals
+call run('nuc', prob, [x], cons, tight_dual_tol=1.0e-2_dp)
 ! maximum-likelihood inverse covariance with a sparsity constraint
 s = ref_matrix('mle_in_S', 3)
 xs = variable(3, 3, symmetric=.true.)
 cons = [index(xs, 1, 3) == 0.0_dp]
 prob = problem(maximize(log_det(xs) - trace(matmul(s, xs))), cons)
-call run('mle', prob, [xs], cons, tol=1.0e-5_dp)
+call run('mle', prob, [xs], cons, tol=etol)
 ! matrix_frac with a variable P, a constant P (MatrixFrac) and a numeric P (quad_form)
 v = ref('mfrac_in_v')
 p = variable(2, 2, symmetric=.true.)
@@ -443,7 +456,7 @@ call run('mfrac3', prob, [x], cons)
 s = ref_matrix('trinv_in_C', 3)
 xs = variable(3, 3, symmetric=.true.)
 prob = problem(minimize(tr_inv(xs) + trace(matmul(s, xs))))
-call run('trinv', prob, [xs], [constraint ::])
+call run('trinv', prob, [xs], [constraint ::], tol=etol)
 end subroutine test_matrix_problems
 
 subroutine test_quantum_problems()
@@ -455,21 +468,71 @@ real(kind=dp), allocatable :: y2(:, :)
 xs = variable(3, 3, symmetric=.true.)
 cons = [trace(xs) == 1.0_dp, index(xs, 1, 2) == 0.2_dp, index(xs, 2, 3) == -0.1_dp]
 prob = problem(maximize(von_neumann_entr(xs)), cons)
-call run('vne', prob, [xs], cons, tol=1.0e-5_dp)
+call run('vne', prob, [xs], cons, tol=etol)
 xs = variable(2, 2, symmetric=.true.)
 cons = [trace(xs) == 1.0_dp, index(xs, 1, 2) == 0.2_dp]
 prob = problem(maximize(von_neumann_entr(xs, [2, 2])), cons)
-call run('vneq', prob, [xs], cons, tol=1.0e-5_dp)
+call run('vneq', prob, [xs], cons)
 ! quantum relative entropy and conditional entropy
 y2 = ref_matrix('in_Y2', 2)
 xs = variable(2, 2, symmetric=.true.)
 cons = [trace(xs) == 1.0_dp, index(xs, 1, 2) == 0.1_dp]
 prob = problem(minimize(quantum_rel_entr(xs, constant(y2))), cons)
-call run('qre', prob, [xs], cons, tol=1.0e-5_dp)
+call run('qre', prob, [xs], cons, tol=etol)
 rho = variable(4, 4, symmetric=.true.)
 cons = [trace(rho) == 1.0_dp, index(rho, 1, 4) == 0.2_dp, index(rho, 2, 3) == 0.1_dp, psd(rho)]
 prob = problem(maximize(quantum_cond_entr(rho, [2, 2], 0, [2, 2])), cons)
-call run('qce', prob, [rho], cons, tol=1.0e-5_dp)
+call run('qce', prob, [rho], cons, tol=etol)
 end subroutine test_quantum_problems
+
+!> parametrized problems (DPP): canonicalized once, re-solved with new parameter values;
+!> the solutions equal those of the same problems with constants
+subroutine test_dpp_atoms()
+type(expr) :: x, p, pa
+type(constraint), allocatable :: cons(:)
+type(problem) :: prob, prob2
+real(kind=dp) :: q2(4), a0(3, 3), a1(3, 3), v1, v2
+integer :: nc
+! kl_div with a parameter second argument
+x = variable(4)
+p = parameter(4, nonneg=.true.)
+cons = [sum(x) == 1.0_dp, matmul(reshape([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp], [1, 4]), x) &
+   == 2.2_dp]
+prob = problem(minimize(sum(kl_div(x, p))), cons)
+call check_true('dpp kl_div is_dpp', prob%is_dpp())
+call p%set_value(ref('kl_in_q'))
+call prob%solve()
+call check('dpp kl value', [prob%value], atol=stol, rtol=stol, expected=ref('kl_value'))
+nc = num_canonicalizations()
+q2 = [0.4_dp, 0.3_dp, 0.2_dp, 0.1_dp]
+call p%set_value(q2)
+call prob%solve()
+call check_true('dpp kl cached', num_canonicalizations() == nc)
+v1 = prob%value
+x = variable(4)
+cons = [sum(x) == 1.0_dp, matmul(reshape([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp], [1, 4]), x) &
+   == 2.2_dp]
+prob2 = problem(minimize(sum(kl_div(x, q2))), cons)
+call prob2%solve()
+call check('dpp kl new value', [v1], atol=stol, rtol=stol, expected=[prob2%value])
+! lambda_max of a parameter-affine matrix (not known to be symmetric: symmetry constraint)
+a0 = ref_matrix('eig_in_A0', 3)
+a1 = ref_matrix('eig_in_A1', 3)
+x = variable(1)
+pa = parameter(3, 3)
+call pa%set_value(a0)
+prob = problem(minimize(lambda_max(pa + x*a1)), [x >= -1.0_dp, x <= 1.0_dp])
+call check_true('dpp lambda_max is_dpp', prob%is_dpp())
+call prob%solve()
+v1 = prob%value
+call pa%set_value(a0 + 0.5_dp*eye(3))
+call prob%solve()
+v2 = prob%value
+x = variable(1)
+prob2 = problem(minimize(lambda_max(a0 + x*a1)), [x >= -1.0_dp, x <= 1.0_dp])
+call prob2%solve()
+call check('dpp lambda_max values', [v1, v2], atol=stol, rtol=stol, &
+   expected=[prob2%value, prob2%value + 0.5_dp])
+end subroutine test_dpp_atoms
 
 end program test_atoms_exp_psd

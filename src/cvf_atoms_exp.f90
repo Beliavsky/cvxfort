@@ -12,6 +12,10 @@
 !> stuffed data are the same.  Elementwise atoms with two arguments broadcast a scalar
 !> argument.  log_sum_exp reduces along dim as the core's sum: 0 all entries, 1 columns
 !> (cvxpy's axis=0), 2 rows (axis=1).
+!>
+!> DPP: no canonicalizer reads the value of an argument, and no rule requires a constant
+!> argument (MatrixFrac's is_quadratic / has_quadratic_term test is_constant_id, which is
+!> false for parameters in the DPP scope), so parameter-affine arguments are allowed.
 module cvf_atoms_exp
 use cvf_kinds, only: dp, nan, pos_inf, neg_inf, raise_error, cvf_value_error
 use cvf_sparse, only: csc_matrix, csc_identity
