@@ -12,6 +12,7 @@ use cvf_atoms_pwl
 use cvf_atoms_norm
 use cvf_atoms_power
 use cvf_constraint
+use cvf_complex
 use cvf_problem
 use cvf_canon, only: apply_parameters, num_canonicalizations
 use cvf_branch_and_bound, only: bnb_settings, bnb_result, branch_and_bound
