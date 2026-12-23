@@ -87,24 +87,34 @@ call move_alloc(tmp, cpool)
 end subroutine ensure_ccapacity
 
 !> create a constraint of the given kind on the expressions args; the dual value has shape
-!> (rows x cols)
+!> (rows x cols).  The inputs are copied before the pool may grow (callers pass components
+!> of cpool, e.g. cpool(cid)%rows, which a reallocation would free)
 recursive type(constraint) function new_constraint(kind, args, rows, cols, axis, alpha) result(c)
 integer, intent(in) :: kind
 integer, intent(in) :: args(:)
 integer, intent(in) :: rows, cols
 integer, intent(in), optional :: axis
 real(kind=dp), intent(in), optional :: alpha(:)
-integer :: id
+integer :: id, k, m, n, ax
+integer, allocatable :: a(:)
+real(kind=dp), allocatable :: al(:)
+k = kind
+a = args
+m = rows
+n = cols
+ax = 0
+if (present(axis)) ax = axis
+if (present(alpha)) al = alpha
 call ensure_ccapacity(ncpool + 1)
 ncpool = ncpool + 1
 id = ncpool
 cpool(id) = con_node()
-cpool(id)%kind = kind
-cpool(id)%args = args
-cpool(id)%rows = rows
-cpool(id)%cols = cols
-if (present(axis)) cpool(id)%axis = axis
-if (present(alpha)) cpool(id)%alpha = alpha
+cpool(id)%kind = k
+cpool(id)%args = a
+cpool(id)%rows = m
+cpool(id)%cols = n
+cpool(id)%axis = ax
+if (allocated(al)) cpool(id)%alpha = al
 next_uid = next_uid + 1
 cpool(id)%uid = next_uid
 c%id = id

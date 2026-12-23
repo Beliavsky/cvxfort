@@ -82,9 +82,9 @@ type :: problem
    type(problem_data), allocatable :: cache
    integer, allocatable :: cache_key(:)
    logical :: dpp_warned = .false.
-   ! DGP (solve with gp=.true.): the log-log problem, cached (cvf_problem_gp)
-   type(problem), allocatable :: gp_inner
-   integer, allocatable :: gp_vmap(:, :), gp_pmap(:, :), gp_key(:)
+   ! DGP (solve with gp=.true.): slot of the cached log-log problem in cvf_problem_gp
+   ! (not a recursive allocatable component, which gfortran mishandles)
+   integer :: gp_slot = 0
 contains
    procedure :: solve => problem_solve
    procedure :: is_dcp => problem_is_dcp

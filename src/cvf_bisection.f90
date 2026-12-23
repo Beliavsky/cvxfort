@@ -6,7 +6,8 @@
 !> high negated and swapped).  cvf_dqcp's dqcp2dcp gives the feasibility problem and the
 !> problem "objective <= t" for a parameter t; each bisection step sets t, evaluates the lazy
 !> constraints and solves the feasibility problem minimize 0 (with the parameters evaluated,
-!> cvxpy's non-DPP path, without its warning).  The values of the variables are those of the
+!> cvxpy's non-DPP path, without its warning); a step stopped by the iteration limit counts
+!> as infeasible (cvxpy counts it as feasible).  The values of the variables are those of the
 !> last feasible step (0 for variables absent from it) and the optimal value is the
 !> objective at that point, as cvxpy's unpack.
 submodule (cvf_problem) cvf_bisection
@@ -248,15 +249,19 @@ contains
 
 end procedure solve_qcp
 
+!> infeasible or infeasible_inaccurate; deviation: also user_limit, a feasibility problem
+!> stopped by the iteration limit (just outside the feasible set the iterates of Clarabel
+!> can diverge, where Clarabel.rs ends with an almost-infeasible status; cvxpy counts
+!> user_limit as feasible)
 recursive logical function is_infeasible(s)
 character(len=*), intent(in) :: s
-is_infeasible = s == infeasible .or. s == infeasible_inaccurate
+is_infeasible = s == infeasible .or. s == infeasible_inaccurate .or. s == user_limit
 end function is_infeasible
 
-!> cvxpy's SOLUTION_PRESENT
+!> cvxpy's SOLUTION_PRESENT, without user_limit (see is_infeasible)
 recursive logical function solution_present(s)
 character(len=*), intent(in) :: s
-solution_present = s == optimal .or. s == optimal_inaccurate .or. s == user_limit
+solution_present = s == optimal .or. s == optimal_inaccurate
 end function solution_present
 
 end submodule cvf_bisection

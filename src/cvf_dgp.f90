@@ -319,7 +319,7 @@ type(constraint), allocatable, intent(out) :: new_cons(:)
 integer, allocatable, intent(out) :: vmap(:, :), pmap(:, :)
 integer, intent(out), optional :: stat
 character(len=:), allocatable, intent(out), optional :: errmsg
-integer, allocatable :: cmap(:), vm(:, :), pm(:, :), aux(:)
+integer, allocatable :: cmap(:), vm(:, :), pm(:, :), aux(:), ca(:)
 integer :: nv, np, naux, i, st, n0
 type(expr) :: l, r
 character(len=:), allocatable :: msg
@@ -338,14 +338,16 @@ if (st /= 0) then
 end if
 allocate (new_cons(size(cons)))
 do i = 1, size(cons)
+   ! copies: canonicalization may create constraints and reallocate cpool
+   ca = cpool(cons(i)%id)%args
    select case (cpool(cons(i)%id)%kind)
    case (c_equality)
-      call canon(cpool(cons(i)%id)%args(1), l)
-      call canon(cpool(cons(i)%id)%args(2), r)
+      call canon(ca(1), l)
+      call canon(ca(2), r)
       if (st == 0) new_cons(i) = equality(l, r)
    case (c_inequality)
-      call canon(cpool(cons(i)%id)%args(1), l)
-      call canon(cpool(cons(i)%id)%args(2), r)
+      call canon(ca(1), l)
+      call canon(ca(2), r)
       if (st == 0) new_cons(i) = inequality(l, r)
    case default
       st = cvf_type_error

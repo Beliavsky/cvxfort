@@ -4,15 +4,25 @@
 !>
 !> The first gp solve reduces the problem with cvf_dgp's dgp2dcp to a DCP problem in the logs
 !> of the variables (positive parameters become parameters holding their logs) and keeps it
-!> in self%gp_inner; later solves only update the log parameters, so that a problem that is
-!> DPP in log space is not canonicalized again (cvxpy's DGP DPP path).  The values of the
-!> variables are the exponentials of the log variables, the optimal value is the objective
-!> at that point (exp of the log-space value when there is no solution), and the dual values
-!> are those of the log-space constraints, as in cvxpy.
+!> in a module store (slot self%gp_slot); later solves only update the log parameters, so
+!> that a problem that is DPP in log space is not canonicalized again (cvxpy's DGP DPP
+!> path).  The values of the variables are the exponentials of the log variables, the
+!> optimal value is the objective at that point (exp of the log-space value when there is no
+!> solution), and the dual values are those of the log-space constraints, as in cvxpy.
 submodule (cvf_problem) cvf_problem_gp
 use cvf_dgp, only: is_log_log_convex_id, is_log_log_concave_id, con_is_dgp, dgp2dcp, &
    dgp_error
 implicit none
+
+!> a cached log-log problem: the DCP problem, the maps of the variables and parameters to
+!> their logs and the key of the original problem
+type :: gp_entry
+   type(problem) :: inner
+   integer, allocatable :: vmap(:, :), pmap(:, :), key(:)
+end type gp_entry
+
+type(gp_entry), allocatable, save :: gp_store(:)
+integer, save :: ngp = 0
 
 contains
 
@@ -40,7 +50,8 @@ type(expr) :: nobj
 type(constraint), allocatable :: ncons(:)
 integer, allocatable :: key(:), vmap(:, :), pmap(:, :)
 real(kind=dp), allocatable :: v(:, :)
-integer :: st, i
+integer :: st, i, s, k
+real(kind=dp), allocatable :: d(:)
 logical :: rebuild
 character(len=:), allocatable :: msg
 if (present(stat)) stat = 0
@@ -52,10 +63,11 @@ if (.not. problem_is_dgp(self)) then
    return
 end if
 key = problem_key(self)
-rebuild = .not. allocated(self%gp_inner)
+s = self%gp_slot
+rebuild = s == 0
 if (.not. rebuild) then
-   rebuild = size(self%gp_key) /= size(key)
-   if (.not. rebuild) rebuild = any(self%gp_key /= key)
+   rebuild = size(gp_store(s)%key) /= size(key)
+   if (.not. rebuild) rebuild = any(gp_store(s)%key /= key)
 end if
 if (rebuild) then
    call dgp2dcp(self%obj%e, self%constraints, nobj, ncons, vmap, pmap, st, msg)
@@ -63,53 +75,73 @@ if (rebuild) then
       call raise_error(st, msg, stat, errmsg)
       return
    end if
-   if (allocated(self%gp_inner)) deallocate (self%gp_inner)
-   allocate (self%gp_inner)
-   if (self%obj%sense > 0) then
-      self%gp_inner = problem(minimize(nobj), ncons)
-   else
-      self%gp_inner = problem(maximize(nobj), ncons)
+   if (s == 0) then
+      call grow_store()
+      s = ngp
+      self%gp_slot = s
    end if
-   self%gp_vmap = vmap
-   self%gp_pmap = pmap
-   self%gp_key = key
+   if (self%obj%sense > 0) then
+      gp_store(s)%inner = problem(minimize(nobj), ncons)
+   else
+      gp_store(s)%inner = problem(maximize(nobj), ncons)
+   end if
+   gp_store(s)%vmap = vmap
+   gp_store(s)%pmap = pmap
+   gp_store(s)%key = key
 end if
 ! cvxpy's Dgp2Dcp.update_parameters: the log parameters hold the logs of the values
-do i = 1, size(self%gp_pmap, 2)
-   v = evaluate(self%gp_pmap(1, i))
+do i = 1, size(gp_store(s)%pmap, 2)
+   v = evaluate(gp_store(s)%pmap(1, i))
    if (any(v /= v)) then
       call raise_error(cvf_value_error, 'A Parameter (whose name is '''// &
-         pool(self%gp_pmap(1, i))%name//''') does not have a value associated with it.', &
+         pool(gp_store(s)%pmap(1, i))%name//''') does not have a value associated with it.', &
          stat, errmsg)
       return
    end if
-   call set_leaf_value_internal(self%gp_pmap(2, i), log(v))
+   call set_leaf_value_internal(gp_store(s)%pmap(2, i), log(v))
 end do
-call self%gp_inner%solve(st, verbose, settings, msg, enforce_dpp=enforce_dpp, &
+call gp_store(s)%inner%solve(st, verbose, settings, msg, enforce_dpp=enforce_dpp, &
    ignore_dpp=ignore_dpp)
-self%status = self%gp_inner%status
-self%num_iters = self%gp_inner%num_iters
-self%solve_time = self%gp_inner%solve_time
+self%status = gp_store(s)%inner%status
+self%num_iters = gp_store(s)%inner%num_iters
+self%solve_time = gp_store(s)%inner%solve_time
 select case (self%status)
 case (optimal, optimal_inaccurate, user_limit)
-   do i = 1, size(self%gp_vmap, 2)
-      call set_leaf_value_internal(self%gp_vmap(1, i), exp(evaluate(self%gp_vmap(2, i))))
+   do i = 1, size(gp_store(s)%vmap, 2)
+      call set_leaf_value_internal(gp_store(s)%vmap(1, i), exp(evaluate(gp_store(s)%vmap(2, i))))
    end do
    self%value = value_scalar(self%obj%e)
 case default
-   do i = 1, size(self%gp_vmap, 2)
-      call set_leaf_value_internal(self%gp_vmap(1, i))
+   do i = 1, size(gp_store(s)%vmap, 2)
+      call set_leaf_value_internal(gp_store(s)%vmap(1, i))
    end do
-   self%value = exp(self%gp_inner%value)
+   self%value = exp(gp_store(s)%inner%value)
 end select
 do i = 1, size(self%constraints)
-   if (allocated(cpool(self%gp_inner%constraints(i)%id)%dual)) then
-      call set_dual_internal(self%constraints(i)%id, cpool(self%gp_inner%constraints(i)%id)%dual)
+   k = gp_store(s)%inner%constraints(i)%id
+   if (allocated(cpool(k)%dual)) then
+      d = cpool(k)%dual
+      call set_dual_internal(self%constraints(i)%id, d)
    else
       call set_dual_internal(self%constraints(i)%id)
    end if
 end do
 if (st /= 0) call raise_error(st, msg, stat, errmsg)
 end procedure solve_gp
+
+!> a new slot in the store of log-log problems
+recursive subroutine grow_store()
+type(gp_entry), allocatable :: tmp(:)
+integer :: i
+if (.not. allocated(gp_store)) allocate (gp_store(8))
+if (ngp == size(gp_store)) then
+   allocate (tmp(2*ngp))
+   do i = 1, ngp
+      tmp(i) = gp_store(i)
+   end do
+   call move_alloc(tmp, gp_store)
+end if
+ngp = ngp + 1
+end subroutine grow_store
 
 end submodule cvf_problem_gp
