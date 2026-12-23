@@ -78,7 +78,19 @@ term and the node is in the affine head of the objective (cvxpy's `QUAD_CANON_ME
 return `symbolic_quad_form(t, P, mode, nonneg)` terms (from `cvf_atoms_quad`), which become the
 matrix P of the QP. It can fall back to the cone canonicalizer (see `qol_quad_canon`).
 
-Register both with `register_canon(kind, cone=..., quad=...)`.
+Register both with `register_canon(kind, cone=..., quad=...)`. An atom that is affine for
+cvxpy's Dcp2Cone (not in its `CANON_METHODS`, e.g. `nonneg_wrap`) is registered with
+`affine=.true.`: its arguments then inherit `affine_above`, and `cone` returns the copy of the
+node with its canonicalized arguments (or the argument itself for a wrapper).
+
+Structurally identical subtrees are canonicalized once (cvxpy's subexpression cache,
+`reductions/subexpr_cache.py`; `expr_key` and `canon_tree` in `cvf_canon`): the key of a node
+is its kind, shape, `ipar`, `rpar`, `sdata` and the keys of its arguments, so all data that
+distinguish two nodes of the atom must be stored there (as cvxpy's `get_data()`). The key also
+holds `affine_above` when a quadratic-objective canonicalizer could fire in the subtree, so
+the cone and quad canonicalizations of the same subtree are kept apart. An atom that cvxpy
+writes as a composite expression (e.g. `loggamma`) is best built as that expression, so that
+its parts are shared with the same subexpressions elsewhere in the problem.
 
 ## 3. Coefficient extraction
 

@@ -4,12 +4,14 @@
 !> entr,kl_div,rel_entr,logistic,log1p,xexp,loggamma,log_normcdf,normcdf}.py,
 !> atoms/log_sum_exp.py and reductions/dcp2cone/canonicalizers/{exp,log,entr,kl_div,rel_entr,
 !> logistic,log1p,log_sum_exp,xexp}_canon.py, with power_approx_canon (p = 2), maximum_canon
-!> and the quadratic power_canon where loggamma and log_normcdf need them.
+!> and the quadratic power_canon where log_normcdf needs them.
 !>
-!> In cvxpy, loggamma and log_normcdf are functions building a maximum/power expression;
-!> here each is one registered atom whose canonicalizer reproduces the variables and
-!> constraints, in cvxpy's order, of the canonicalization of that expression, so that the
-!> stuffed data are the same.  Elementwise atoms with two arguments broadcast a scalar
+!> In cvxpy, loggamma and log_normcdf are functions building a maximum/power expression.
+!> loggamma builds the same expression here (its two log(x) are one subexpression for the
+!> canonicalization cache of cvf_canon, and are shared with any other log(x) of the
+!> problem); log_normcdf is one registered atom whose canonicalizer reproduces the variables
+!> and constraints, in cvxpy's order, of the canonicalization of that expression, so that
+!> the stuffed data are the same.  Elementwise atoms with two arguments broadcast a scalar
 !> argument.  log_sum_exp reduces along dim as the core's sum: 0 all entries, 1 columns
 !> (cvxpy's axis=0), 2 rows (axis=1).
 !>
@@ -24,6 +26,7 @@ use cvf_atoms_affine
 use cvf_constraint
 use cvf_canon, only: register_canon
 use cvf_atoms_quad, only: symbolic_quad_form
+use cvf_atoms_pwl, only: maximum
 implicit none
 private
 
@@ -31,7 +34,7 @@ public :: exp, log, entr, kl_div, rel_entr, log_sum_exp, logistic, log1p, xexp, 
    log_normcdf, normcdf, gm_soc, ones_const
 
 integer, save :: k_exp = 0, k_log = 0, k_entr = 0, k_kl = 0, k_rel = 0, k_lse = 0, &
-   k_logistic = 0, k_log1p = 0, k_xexp = 0, k_loggamma = 0, k_lncdf = 0, k_ncdf = 0
+   k_logistic = 0, k_log1p = 0, k_xexp = 0, k_lncdf = 0, k_ncdf = 0
 
 !> cvxpy's log_normcdf approximation: weights A = diag(sqrt(c)) and breakpoints b
 real(kind=dp), parameter :: lncdf_c(7) = [0.02301291_dp, 0.08070214_dp, 0.16411522_dp, &
@@ -74,8 +77,6 @@ k_log1p = reg('log1p', never, always, always2, never2, s_arg, log1p_numeric)
 call register_canon(k_log1p, cone=log1p_canon)
 k_xexp = reg('xexp', arg_nonneg, never, always2, never2, s_arg, xexp_numeric)
 call register_canon(k_xexp, cone=xexp_canon)
-k_loggamma = reg('loggamma', always, never, never2, never2, s_loggamma, loggamma_numeric)
-call register_canon(k_loggamma, cone=loggamma_canon)
 k_lncdf = reg('log_normcdf', never, always, always2, never2, s_nonpos, lncdf_numeric, &
    quad_term=always)
 call register_canon(k_lncdf, cone=lncdf_cone_canon, quad=lncdf_quad_canon)
@@ -178,14 +179,6 @@ logical, intent(out) :: nn, np
 nn = is_nonneg_id(pool(id)%args(1))
 np = .false.
 end subroutine s_lse
-
-!> loggamma = maximum(...): nonnegative when an argument of the maximum is, i.e. x <= 0
-recursive subroutine s_loggamma(id, nn, np)
-integer, intent(in) :: id
-logical, intent(out) :: nn, np
-nn = is_nonpos_id(pool(id)%args(1))
-np = .false.
-end subroutine s_loggamma
 
 ! ================================ helpers ================================================
 
@@ -415,13 +408,15 @@ call init_atoms()
 e = unary(k_xexp, x)
 end function xexp
 
-!> elementwise log of the gamma function, cvxpy's piecewise approximation (a maximum of
-!> affine pieces, -0.577216 x - log x and 0.918939 - x - entr(x) - 0.5 log x); convex for
-!> affine x
+!> elementwise log of the gamma function, cvxpy's piecewise approximation: the expression
+!> maximum(affine pieces, -0.577216 x - log x, 0.918939 - x - entr(x) - 0.5 log x)
 recursive type(expr) function loggamma(x) result(e)
 type(expr), intent(in) :: x
-call init_atoms()
-e = unary(k_loggamma, x)
+e = maximum([2.18382_dp - 3.62887_dp*x, 1.79241_dp - 2.4902_dp*x, &
+   1.21628_dp - 1.37035_dp*x, 0.261474_dp - 0.28904_dp*x, &
+   0.577216_dp - 0.577216_dp*x, -0.175517_dp + 0.03649_dp*x, &
+   -1.27572_dp + 0.621514_dp*x, -0.845568_dp + 0.422784_dp*x, &
+   (-0.577216_dp)*x - log(x), 0.918939_dp - x - entr(x) - 0.5_dp*log(x)])
 end function loggamma
 
 !> elementwise log of the standard normal cdf, cvxpy's quadratic approximation (accurate on
@@ -569,34 +564,6 @@ real(kind=dp), allocatable :: v(:, :)
 v = vals(1)%a*exp(vals(1)%a)
 if (.false.) v = id
 end function xexp_numeric
-
-!> the value of cvxpy's loggamma expression (the maximum of its ten pieces)
-recursive function loggamma_numeric(id, vals) result(v)
-integer, intent(in) :: id
-type(dense_array), intent(in) :: vals(:)
-real(kind=dp), allocatable :: v(:, :)
-real(kind=dp) :: x, lx
-integer :: i, j
-v = vals(1)%a
-do j = 1, size(v, 2)
-   do i = 1, size(v, 1)
-      x = v(i, j)
-      if (x < 0.0_dp) then
-         v(i, j) = nan()
-      else if (x == 0.0_dp) then
-         v(i, j) = pos_inf()
-      else
-         lx = log(x)
-         v(i, j) = max(2.18382_dp - 3.62887_dp*x, 1.79241_dp - 2.4902_dp*x, &
-            1.21628_dp - 1.37035_dp*x, 0.261474_dp - 0.28904_dp*x, &
-            0.577216_dp - 0.577216_dp*x, -0.175517_dp + 0.03649_dp*x, &
-            -1.27572_dp + 0.621514_dp*x, -0.845568_dp + 0.422784_dp*x, &
-            -0.577216_dp*x - lx, 0.918939_dp - x - entr_r(x) - 0.5_dp*lx)
-      end if
-   end do
-end do
-if (.false.) v = id
-end function loggamma_numeric
 
 !> the value of cvxpy's log_normcdf expression: -sum_i (max(sqrt(c_i) (b_i - x), 0))^2
 recursive function lncdf_numeric(id, vals) result(v)
@@ -803,41 +770,6 @@ t2 = variable(m, n)
 cons = [gm_soc(x, t2, ones_const(m, n)), expcone(u, x, t), u >= t2, x >= 0.0_dp]
 out = t
 end subroutine xexp_canon
-
-!> the canonicalization of cvxpy's loggamma expression: log(x) and entr(x) of its last two
-!> pieces (in the order of the expression tree; the second log(x) is the same subexpression,
-!> which cvxpy's common-subexpression cache of Dcp2Cone canonicalizes once), then
-!> maximum_canon: t >= each piece
-recursive subroutine loggamma_canon(id, args, out, cons)
-integer, intent(in) :: id
-type(expr), intent(in) :: args(:)
-type(expr), intent(out) :: out
-type(constraint), allocatable, intent(out) :: cons(:)
-type(expr) :: x, la, eb, t, pieces(10)
-type(constraint), allocatable :: c1(:), c2(:)
-integer :: m, n, i
-m = pool(id)%rows
-n = pool(id)%cols
-x = args(1)
-call log_canon_x(x, m, n, la, c1)
-call entr_canon_x(x, m, n, eb, c2)
-pieces(1) = 2.18382_dp - 3.62887_dp*x
-pieces(2) = 1.79241_dp - 2.4902_dp*x
-pieces(3) = 1.21628_dp - 1.37035_dp*x
-pieces(4) = 0.261474_dp - 0.28904_dp*x
-pieces(5) = 0.577216_dp - 0.577216_dp*x
-pieces(6) = -0.175517_dp + 0.03649_dp*x
-pieces(7) = -1.27572_dp + 0.621514_dp*x
-pieces(8) = -0.845568_dp + 0.422784_dp*x
-pieces(9) = (-0.577216_dp)*x - la
-pieces(10) = 0.918939_dp - x - eb - 0.5_dp*la
-t = variable(m, n)
-cons = [c1, c2]
-do i = 1, 10
-   cons = [cons, t >= pieces(i)]
-end do
-out = t
-end subroutine loggamma_canon
 
 !> y = A (b 1' - 1 vec(x)') (7 x size(x)), the argument of the maximum in log_normcdf
 recursive type(expr) function lncdf_y(x) result(y)
