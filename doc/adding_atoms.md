@@ -128,3 +128,15 @@ ordinary DCP rules inside a DPP scope (`set_dpp_scope`, `dpp_scope_active()`), i
 
 Add the atom to a problem in `tools/ref_core.py` (or a new `tools/ref_<area>.py`) to compare the
 stuffed data (`A`, `b`, `q`, `P`, cones) and the solution with cvxpy solving with CLARABEL.
+
+## 6. DGP and DQCP rules
+
+Log-log curvature (cvxpy's `is_atom_log_log_convex/concave`) and the log-log canonicalizers
+are tables in `cvf_dgp` (`atom_ll`, `atom_canon`), keyed by node kind for the core affine kinds
+and by the registered atom name otherwise. Likewise the quasiconvexity of atoms
+(`is_atom_quasiconvex/quasiconcave`, default `is_atom_convex_id/is_atom_concave_id`), their
+inverses and sublevel/superlevel sets are in `cvf_dqcp` (`atom_qcvx`, `atom_qccv`,
+`invertible`, `inverse`, `sublevel`, `superlevel`). A new atom that takes part in DGP or DQCP
+adds its name there; atoms that are neither convex nor concave (prod, pf_eigenvalue, ceil,
+length, ...) are registered with `atom_convex`/`atom_concave` returning `.false.` and no
+canonicalizer (`cvf_atoms_dgp`, `cvf_atoms_dqcp`).
