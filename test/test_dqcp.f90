@@ -163,8 +163,13 @@ x = variable()
 prob = problem(minimize(gen_lambda_max(a0 + x*constant(a1), constant(b0))), &
    [x >= -1.0_dp, x <= 1.0_dp])
 call prob%solve(qcp=.true.)
-call check('glm_value', [prob%value], atol=vtol, rtol=vtol)
-call check('glm_x', [x%value_scalar()], atol=xtol, rtol=xtol)
+! as cvxpy, a bisection step stopped by Clarabel's iteration limit (user_limit) counts as
+! feasible, and the bisection stops at cvxpy's interval instead of the exact minimum 2 at
+! x = 1 (glm_value, glm_x); the point of that step comes from diverging iterates and agrees
+! with cvxpy's only roughly
+call check('glm_cvxpy_value', [prob%value], atol=1.0e-3_dp, rtol=1.0e-3_dp)
+call check('glm_cvxpy_x', [x%value_scalar()], atol=xtol, rtol=xtol)
+call check_true('glm above the exact minimum', all(prob%value > ref('glm_value') + 0.2_dp))
 end subroutine test_gen_lambda_max
 
 subroutine test_products()

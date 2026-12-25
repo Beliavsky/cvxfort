@@ -56,19 +56,17 @@ iter_ref = nint(sum(ref(name//'_iter')))
 write (*, '(a10,1x,a20,i4,i8,f12.5,f14.5)') name, status_name(sol%status), sol%iterations, &
    iter_ref, sol%solve_time, sum(ref(name//'_time'))
 call check_true(name//' status', sol%status == status_ref)
-call check_true(name//' iterations', abs(sol%iterations - iter_ref) <= 1)
+call check_true(name//' iterations', sol%iterations == iter_ref)
 solved = status_ref == status_solved
 if (solved) then
-   ! the nonsymmetric-cone problems follow Clarabel to roundoff for 8-11 iterations, after
-   ! which a backtracking decision at the cone boundary may differ; their solutions are
-   ! accurate to about 1e-5 only (in both implementations)
-   xtol = 1.0e-6_dp
-   if (any(cones%kind == cone_exp) .or. any(cones%kind == cone_pow) .or. &
-       any(cones%kind == cone_genpow)) xtol = 5.0e-5_dp
-   call check(name//'_x', sol%x, atol=xtol, rtol=1.0e-6_dp)
+   ! the iterates follow Clarabel.rs to roundoff, except for PSD cones of order above 3
+   ! (eigenvalues and SVD by Jacobi methods instead of LAPACK)
+   xtol = 1.0e-9_dp
+   if (any(cones%kind == cone_psd_triangle .and. cones%dim > 3)) xtol = 1.0e-6_dp
+   call check(name//'_x', sol%x, atol=xtol, rtol=xtol)
    call check(name//'_obj', [sol%obj_val, sol%obj_val_dual], atol=1.0e-6_dp, rtol=1.0e-6_dp)
-   call check(name//'_s', sol%s, atol=xtol, rtol=1.0e-6_dp)
-   call check(name//'_z', sol%z, atol=xtol, rtol=1.0e-6_dp)
+   call check(name//'_s', sol%s, atol=xtol, rtol=xtol)
+   call check(name//'_z', sol%z, atol=xtol, rtol=xtol)
 else
    ! infeasibility certificates
    call check_true(name//' obj nan', sol%obj_val /= sol%obj_val)

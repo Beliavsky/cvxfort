@@ -282,8 +282,10 @@ do i = 1, size(cc%cones)
    select case (cc%cones(i)%kind)
    case (cone_zero, cone_nonneg)
    case default
+      ! delta = mean(e)*(1/e), in Clarabel.rs's order of operations
       if (b >= a) then
-         delta(a:b) = (sum(e(a:b))/(b - a + 1))/e(a:b)
+         delta(a:b) = 1.0_dp/e(a:b)
+         delta(a:b) = delta(a:b)*(sum(e(a:b))/real(b - a + 1, dp))
       end if
       any_changed = .true.
    end select
@@ -1335,7 +1337,7 @@ case (cone_pow)
    out = out + logsafe((-g(1)/a)**(2.0_dp*a)*(-g(2)/(1.0_dp - a))**(2.0_dp - a*2.0_dp) &
                        - g(3)*g(3))
    out = out + (1.0_dp - a)*logsafe(-g(1))
-   out = out + a*logsafe(-g(2)) - 3.0_dp
+   out = out + (a*logsafe(-g(2)) - 3.0_dp)
 case (cone_genpow)
    allocate (gg(size(s)))
    call genpow_gradient_primal(c, gg, s)
@@ -1441,9 +1443,10 @@ if (abs(de1) > sqrt(eps) .and. abs(de2) > eps .and. dot_sz > 0.0_dp .and. dot_ds
    call sym3_mul(c%h_dual, tmp, zt)
    tmp = mut*st - tmp
    c%hs3 = c%h_dual
+   ! the operations in Clarabel.rs's order (Hs -= a + b, axis_z scaled by 1/norm)
    do i = 1, 3
       do j = i, 3
-         c%hs3(p3(i, j)) = c%hs3(p3(i, j)) - st(i)*st(j)/3.0_dp - tmp(i)*tmp(j)/de2
+         c%hs3(p3(i, j)) = c%hs3(p3(i, j)) - (st(i)*st(j)/3.0_dp + tmp(i)*tmp(j)/de2)
       end do
    end do
    t = mul*sym3_norm_fro(c%hs3)
@@ -1451,7 +1454,7 @@ if (abs(de1) > sqrt(eps) .and. abs(de2) > eps .and. dot_sz > 0.0_dp .and. dot_ds
    axis_z(2) = z(3)*zt(1) - z(1)*zt(3)
    axis_z(3) = z(1)*zt(2) - z(2)*zt(1)
    nrm = stable_norm(axis_z)
-   if (nrm /= 0.0_dp) axis_z = axis_z/nrm
+   if (nrm /= 0.0_dp) axis_z = axis_z*(1.0_dp/nrm)
    do i = 1, 3
       do j = i, 3
          c%hs3(p3(i, j)) = s(i)*s(j)/dot_sz + ds(i)*ds(j)/dot_dsz + t*axis_z(i)*axis_z(j)
@@ -1521,14 +1524,15 @@ if (c%kind == cone_exp) then
            - 2.0_dp*dotpsiu*dotpsiv)/(psi*psi*psi)
    eta = eta*coef
    inv_psi2 = 1.0_dp/(psi*psi)
-   eta(1) = eta(1) + (1.0_dp/psi - 2.0_dp/z(1))*u(1)*vv(1)/(z(1)*z(1)) &
+   ! eta(k) + (...): the sum in parentheses as Clarabel.rs's "+=" evaluates it
+   eta(1) = eta(1) + ((1.0_dp/psi - 2.0_dp/z(1))*u(1)*vv(1)/(z(1)*z(1)) &
             - u(3)*vv(3)/(z(3)*z(3))/psi &
             + dotpsiu*inv_psi2*(vv(1)/z(1) - vv(3)/z(3)) &
-            + dotpsiv*inv_psi2*(u(1)/z(1) - u(3)/z(3))
-   eta(3) = eta(3) + 2.0_dp*(z(1)/psi - 1.0_dp)*u(3)*vv(3)/(z(3)*z(3)*z(3)) &
+            + dotpsiv*inv_psi2*(u(1)/z(1) - u(3)/z(3)))
+   eta(3) = eta(3) + (2.0_dp*(z(1)/psi - 1.0_dp)*u(3)*vv(3)/(z(3)*z(3)*z(3)) &
             - (u(3)*vv(1) + u(1)*vv(3))/(z(3)*z(3))/psi &
             + dotpsiu*inv_psi2*(z(1)*vv(3)/(z(3)*z(3)) - vv(1)/z(3)) &
-            + dotpsiv*inv_psi2*(z(1)*u(3)/(z(3)*z(3)) - u(1)/z(3))
+            + dotpsiv*inv_psi2*(z(1)*u(3)/(z(3)*z(3)) - u(1)/z(3)))
    eta = eta*0.5_dp
 else
    a = c%alpha

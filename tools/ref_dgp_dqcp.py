@@ -293,10 +293,12 @@ xg = cp.Variable()
 prob = cp.Problem(cp.Minimize(cp.gen_lambda_max(A0 + xg * A1, B0)), [xg >= -1, xg <= 1])
 prob.solve(qcp=True, solver=cp.CLARABEL)
 # cvxpy counts a bisection step stopped by Clarabel's iteration limit (user_limit, with a
-# meaningless point) as feasible and stops early here (2.2598 at x = 0.75); the exact
-# minimum, lambda_max = 2 at x = 1, is the reference (cvxfort counts user_limit as
-# infeasible)
+# meaningless point) as feasible and stops early here (2.2598 at x = 0.75, a bisection
+# interval [1.999945, 1.9999456]) instead of the exact minimum, lambda_max = 2 at x = 1.
+# cvxfort reproduces this; the point of the user_limit step is not reproducible digit for
+# digit (the iterates of the 200 iterations diverge)
 put("glm_cvxpy_value", prob.value)
+put("glm_cvxpy_x", xg.value)
 grid = np.linspace(-1.0, 1.0, 2001)
 lam = [np.max(np.linalg.eigvals(np.linalg.solve(B0, A0 + t * A1)).real) for t in grid]
 put("glm_value", min(lam))
