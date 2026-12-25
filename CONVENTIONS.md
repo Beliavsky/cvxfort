@@ -20,7 +20,9 @@ the source, and note any behaviour that differs from the installed 1.9 used for 
   `cvf_branch_and_bound` (mixed-integer problems over Clarabel relaxations, called by
   `problem%solve`), `cvf_complex` (complex expressions `type(cexpr)`: cvxpy's Complex2Real
   applied when each complex expression is built, so problems stay real; complex constraints
-  `type(cconstraint)` pass their real constraints `%cons` to `problem`). DPP: see
+  `type(cconstraint)` pass their real constraints `%cons` to `problem`). `cvf_ldl` (Bunch-Kaufman LDL'
+  and cvxpy's `decomp_quad`, used by quad_form's conic canonicalizer), `cvf_transforms`
+  (indicator, scalarizations of several objectives, objective arithmetic). DPP: see
   doc/adding_atoms.md section 4.
 
 ## Style
