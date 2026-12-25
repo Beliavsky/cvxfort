@@ -25,8 +25,23 @@ print *, prob%status, prob%value, x%value_vec()
 ```
 fpm build
 fpm test
-fpm run --example xlp
+fpm run --example portfolio
 ```
+
+The examples in `example/` (run each with `fpm run --example <name>`; the cvxpy values are
+in comments at their ends):
+
+| Example | Problem |
+|---|---|
+| `portfolio` | Markowitz portfolio, long-only with a budget, re-solved for several risk aversions (a DPP parameter) |
+| `lasso_path` | Lasso regularization path over 20 values of a parameter, with timings of the DPP re-solves |
+| `constrained_lsq` | least squares with bounds and an equality constraint (a QP) |
+| `gp_box` | geometric program: box of largest volume, `solve(gp=.true.)` |
+| `qcp` | quasiconvex program (cvxpy's DQCP tutorial), `solve(qcp=.true.)` |
+| `sdp_maxcut` | semidefinite relaxation of max-cut, rounded and compared with enumeration |
+| `mip_knapsack` | 0-1 knapsack by branch and bound |
+| `complex_lsq` | complex least squares |
+| `entropy_logistic` | maximum-entropy distribution and regularized logistic regression (exponential cones) |
 
 ## Features
 
@@ -59,7 +74,8 @@ fpm run --example xlp
 - Only Clarabel is available; mixed-integer problems use cvxfort's own branch and bound, which
   suits small and medium problems.
 - Not translated: plotting/printing helpers, other solver interfaces, N-d arrays, `perspective`,
-  `suppfunc`, `partial_optimize`, `linearize` (cvxfort has no gradients), the nonlinear (`nlp`) interface, and differentiation through solutions.
+  `suppfunc`, `partial_optimize`, `linearize` (cvxfort has no gradients), the nonlinear
+  (`nlp`) interface, and differentiation through solutions.
 
 ## Tests
 
