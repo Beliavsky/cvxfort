@@ -20,6 +20,15 @@ fskfolio (github.com/Beliavsky/fskfolio, MIT) and copied here.
 Lincoln, a port of SuiteSparse AMD, Copyright (c) 1996-2015 Timothy A. Davis, Patrick R.
 Amestoy and Iain S. Duff (`LICENSES/AMD-BSD-3-Clause.txt`).
 
+## LAPACK and SciPy (BSD 3-Clause)
+
+`src/cvf_ldl.f90` translates the Bunch-Kaufman factorization of LAPACK (dsytf2, dlaev2 and
+the 2x2 case of dsteqr), Copyright (c) 1992-2013 The University of Tennessee and others
+(`LICENSES/LAPACK-BSD-3-Clause.txt`), and the post-processing of `scipy.linalg.ldl`,
+Copyright (c) 2001-2002 Enthought, Inc., 2003 SciPy Developers
+(`LICENSES/SciPy-BSD-3-Clause.txt`). Modified: rewritten in Fortran for the lower triangle
+of real matrices.
+
 ## Code reused from the author's MIT-licensed Fortran projects
 
 fskfolio and fPortfolioOpt: kinds, dense linear algebra, solver modules.

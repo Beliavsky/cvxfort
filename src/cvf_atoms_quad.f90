@@ -11,7 +11,7 @@
 module cvf_atoms_quad
 use cvf_kinds, only: dp, raise_error, cvf_value_error
 use cvf_sparse, only: csc_matrix, csc_identity, csc_from_dense
-use cvf_linalg, only: eigh
+use cvf_ldl, only: decomp_quad
 use cvf_expression
 use cvf_atoms_affine
 use cvf_constraint
@@ -277,50 +277,34 @@ out = symbolic_quad_form(t, p, 0, is_psd_id(args(2)%id))
 if (.false.) out%id = id
 end subroutine qf_quad_canon
 
-!> conic path (cvxpy's decomp_quad): P = scale (M1 M1' - M2 M2'), x'Px =
-!> scale sum_squares(M1' x) for P psd, -scale sum_squares(M2' x) for P nsd
+!> conic path (cvxpy's quad_form_canon with decomp_quad, an LDL' factorization):
+!> P = scale (M1 M1' - M2 M2'), x'Px = scale sum_squares(M1' x) for P psd,
+!> -scale sum_squares(M2' x) for P nsd
 recursive subroutine qf_cone_canon(id, args, out, cons)
 integer, intent(in) :: id
 type(expr), intent(in) :: args(:)
 type(expr), intent(out) :: out
 type(constraint), allocatable, intent(out) :: cons(:)
-real(kind=dp), allocatable :: p(:, :), w(:), v(:, :), m(:, :)
-real(kind=dp) :: scale, cond
-integer :: n, i, k
-logical :: pos, negv
+real(kind=dp), allocatable :: m1(:, :), m2(:, :)
+real(kind=dp) :: scale
 type(expr) :: t, a(2)
-p = value(args(2))
-n = size(p, 1)
-allocate (w(n), v(n, n))
-call eigh(p, w, v)
-scale = maxval(abs(w))
-if (scale > 0.0_dp) w = w/scale
-cond = 1.0e6_dp*epsilon(1.0_dp)
-pos = any(w > cond)
-negv = any(w < -cond)
-if (.not. pos .and. .not. negv) then
+call decomp_quad(value(args(2)), scale, m1, m2)
+if (size(m1) == 0 .and. size(m2) == 0) then
    out = constant(0.0_dp)
    allocate (cons(0))
    return
 end if
-if (pos .and. negv) call raise_error(cvf_value_error, &
+if (size(m1) > 0 .and. size(m2) > 0) call raise_error(cvf_value_error, &
    'quad_form canonicalization does not support indefinite matrices.')
-allocate (m(n, count(abs(w) > cond)))
-k = 0
-do i = 1, n
-   if ((pos .and. w(i) > cond) .or. (negv .and. w(i) < -cond)) then
-      k = k + 1
-      m(:, k) = v(:, i)*sqrt(abs(w(i)))
-   end if
-end do
-a(1) = transpose(m) .mm. args(1)
+if (size(m1) > 0) then
+   a(1) = transpose(m1) .mm. args(1)
+else
+   scale = -scale
+   a(1) = transpose(m2) .mm. args(1)
+end if
 a(2) = constant(1.0_dp)
 call qol_cone_canon(id, a, t, cons)
-if (pos) then
-   out = scale*t
-else
-   out = (-scale)*t
-end if
+out = scale*t
 end subroutine qf_cone_canon
 
 end module cvf_atoms_quad

@@ -34,6 +34,7 @@ call test_soc()
 call test_psd()
 call test_cones()
 call test_ssq()
+call test_qf_constraints()
 call test_misc()
 call test_param()
 call finish_tests('test_core')
@@ -436,6 +437,28 @@ cons = [sum_squares(x) <= 1.0_dp, quad_form(x, reshape([1.0_dp, 0.0_dp, 0.0_dp, 
 prob = problem(minimize(matmul(ref('ssq_in_c'), x)), cons)
 call run('ssq', prob, [x], cons)
 end subroutine test_ssq
+
+!> quad_form in constraints with non-diagonal P (cvxpy's LDL decomposition, decomp_quad)
+subroutine test_qf_constraints()
+type(expr) :: x
+type(constraint), allocatable :: cons(:)
+type(problem) :: prob
+real(kind=dp) :: c(3)
+c = ref('qfc_in_c')
+x = variable(3)
+cons = [quad_form(x, ref_matrix('qfc_in_Ppd', 3)) <= 1.5_dp, &
+   quad_form(x - 0.5_dp, ref_matrix('qfc_in_Pq', 3)) <= 2.0_dp]
+prob = problem(minimize(matmul(c, x)), cons)
+call run('qfpd', prob, [x], cons)
+x = variable(3)
+cons = [quad_form(x, ref_matrix('qfc_in_Psing', 3)) <= 1.0_dp, x >= -1.0_dp, x <= 1.0_dp]
+prob = problem(minimize(matmul(c, x)), cons)
+call run('qfsing', prob, [x], cons)
+x = variable(3)
+cons = [quad_form(x + 0.25_dp, ref_matrix('qfc_in_N', 3)) >= -2.0_dp]
+prob = problem(maximize(matmul(c, x)), cons)
+call run('qfnsd', prob, [x], cons)
+end subroutine test_qf_constraints
 
 subroutine test_misc()
 real(kind=dp) :: k(2, 2)

@@ -96,7 +96,7 @@ bbig = rng.standard_normal(10)
 a3 = np.array([0.5, -0.3, 1.2])
 c2 = np.array([0.4, -0.2])
 Pq = np.array([[2.0, 0.3, 0.1], [0.3, 1.5, -0.2], [0.1, -0.2, 1.0]])
-Pd = np.diag([1.0, 2.0, 3.0])   # conic path: its LDL and eigen decompositions coincide
+Pd = np.array([[1.0, 0.4, 0.0], [0.4, 2.0, -0.3], [0.0, -0.3, 3.0]])   # conic path: LDL
 qv = np.array([-1.0, 0.5, 0.3])
 put_mat("in_A3", A3)
 put("in_b3", b3)

@@ -279,6 +279,29 @@ N = cp.Variable((2, 2), NSD=True)
 cons = [cp.trace(N) >= -1]
 record("nsd", cp.Problem(cp.Maximize(N[0, 1]), cons), [N], cons)
 
+# 20. quad_form in constraints with non-diagonal P (conic path: cvxpy's LDL decomposition,
+#     decomp_quad): positive definite (with a Bunch-Kaufman interchange), singular PSD, and
+#     negative definite in a concave use
+Ppd = np.array([[0.01, 1.0, 0.0], [1.0, 200.0, 0.5], [0.0, 0.5, 3.0]])
+Pq3 = np.array([[2.0, 0.3, 0.1], [0.3, 1.5, -0.2], [0.1, -0.2, 1.0]])
+Bs = np.array([[1.0, 2.0], [0.0, 1.0], [1.0, -1.0]])
+Psing = Bs @ Bs.T
+Nnd = -np.array([[4.0, 1.0, -0.5], [1.0, 3.0, 0.25], [-0.5, 0.25, 2.0]])
+cq = np.array([1.0, -0.5, 0.25])
+for nm, P in (("qfc_in_Ppd", Ppd), ("qfc_in_Pq", Pq3), ("qfc_in_Psing", Psing),
+              ("qfc_in_N", Nnd)):
+    put_mat(nm, P)
+put("qfc_in_c", cq)
+x = cp.Variable(3)
+cons = [cp.quad_form(x, Ppd) <= 1.5, cp.quad_form(x - 0.5, Pq3) <= 2]
+record("qfpd", cp.Problem(cp.Minimize(cq @ x), cons), [x], cons)
+x = cp.Variable(3)
+cons = [cp.quad_form(x, Psing) <= 1, x >= -1, x <= 1]
+record("qfsing", cp.Problem(cp.Minimize(cq @ x), cons), [x], cons)
+x = cp.Variable(3)
+cons = [cp.quad_form(x + 0.25, Nnd) >= -2]
+record("qfnsd", cp.Problem(cp.Maximize(cq @ x), cons), [x], cons)
+
 with open(OUT, "w") as f:
     f.write("\n".join(lines) + "\n")
 print("wrote", OUT, len(lines), "lines")
