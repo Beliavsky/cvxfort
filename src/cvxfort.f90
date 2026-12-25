@@ -21,6 +21,7 @@ use cvf_dqcp, only: is_quasiconvex, is_quasiconcave, is_quasilinear, is_dqcp, co
 use cvf_constraint
 use cvf_complex
 use cvf_problem
+use cvf_transforms
 use cvf_canon, only: apply_parameters, num_canonicalizations
 use cvf_branch_and_bound, only: bnb_settings, bnb_result, branch_and_bound
 implicit none

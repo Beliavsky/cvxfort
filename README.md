@@ -43,6 +43,7 @@ fpm run --example xlp
 | Complex numbers | `complex2real` | `cvf_complex` |
 | Geometric programming (DGP) | `dgp2dcp` | `cvf_atoms_dgp`, `cvf_dgp`, `solve(gp=.true.)` |
 | Quasiconvex programming (DQCP) | `dqcp2dcp`, bisection | `cvf_atoms_dqcp`, `cvf_dqcp`, `solve(qcp=.true.)` |
+| Transforms: scalarization of several objectives, indicator | `transforms` | `cvf_transforms` |
 | Conic solver | Clarabel | `cvf_clarabel*`, `cvf_qdldl`, `cvf_amd`, `cvf_sparse` |
 
 `doc/adding_atoms.md` explains how to add an atom.
@@ -58,7 +59,7 @@ fpm run --example xlp
 - Only Clarabel is available; mixed-integer problems use cvxfort's own branch and bound, which
   suits small and medium problems.
 - Not translated: plotting/printing helpers, other solver interfaces, N-d arrays, `perspective`,
-  `suppfunc`, the nonlinear (`nlp`) interface, and differentiation through solutions.
+  `suppfunc`, `partial_optimize`, `linearize` (cvxfort has no gradients), the nonlinear (`nlp`) interface, and differentiation through solutions.
 
 ## Tests
 
