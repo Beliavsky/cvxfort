@@ -366,9 +366,9 @@ case (c_nonneg)
 case (c_nonpos)
    r = maxval(max(v(1)%a, 0.0_dp))
 case (c_equality)
-   r = maxval(abs(v(1)%a - v(2)%a))
+   r = maxval(abs(bdiff(v(1)%a, v(2)%a)))
 case (c_inequality)
-   r = maxval(max(v(1)%a - v(2)%a, 0.0_dp))
+   r = maxval(max(bdiff(v(1)%a, v(2)%a), 0.0_dp))
 case (c_soc)
    t = reshape(v(1)%a, [size(v(1)%a)])
    x = v(2)%a
@@ -401,6 +401,19 @@ case default
    r = pos_inf()
 end select
 end function residual
+
+!> a - b with a scalar (1 x 1) operand broadcast
+recursive function bdiff(a, b) result(d)
+real(kind=dp), intent(in) :: a(:, :), b(:, :)
+real(kind=dp), allocatable :: d(:, :)
+if (size(a) == 1) then
+   d = a(1, 1) - b
+else if (size(b) == 1) then
+   d = a - b(1, 1)
+else
+   d = a - b
+end if
+end function bdiff
 
 !> violation of y exp(x/y) <= z, y > 0 (or x <= 0, y = 0, z >= 0)
 recursive real(kind=dp) function exp_residual(x, y, z) result(r)
