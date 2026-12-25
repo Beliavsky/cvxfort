@@ -466,8 +466,8 @@ tau_num = rhs%tau - rhs%kappa/vars%tau + dot_product(q, ks%x1) + dot_product(b, 
           2.0_dp*csc_quad_form_upper(p, ks%workx, ks%x1)
 ks%workx = ks%workx - ks%x2
 tau_den = vars%kappa/vars%tau - dot_product(q, ks%x2) - dot_product(b, ks%z2)
-tau_den = tau_den + csc_quad_form_upper(p, ks%workx, ks%workx) - &
-          csc_quad_form_upper(p, ks%x2, ks%x2)
+tau_den = tau_den + (csc_quad_form_upper(p, ks%workx, ks%workx) - &
+          csc_quad_form_upper(p, ks%x2, ks%x2))
 lhs%tau = tau_num/tau_den
 lhs%x = ks%x1 + lhs%tau*ks%x2
 lhs%z = ks%z1 + lhs%tau*ks%z2

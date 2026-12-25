@@ -6,10 +6,10 @@
 !> high negated and swapped).  cvf_dqcp's dqcp2dcp gives the feasibility problem and the
 !> problem "objective <= t" for a parameter t; each bisection step sets t, evaluates the lazy
 !> constraints and solves the feasibility problem minimize 0 (with the parameters evaluated,
-!> cvxpy's non-DPP path, without its warning); a step stopped by the iteration limit counts
-!> as infeasible (cvxpy counts it as feasible).  The values of the variables are those of the
-!> last feasible step (0 for variables absent from it) and the optimal value is the
-!> objective at that point, as cvxpy's unpack.
+!> cvxpy's non-DPP path, without its warning); as in cvxpy, a step stopped by the iteration
+!> limit (user_limit) counts as feasible.  The values of the variables are those of the last
+!> feasible step (0 for variables absent from it) and the optimal value is the objective at
+!> that point, as cvxpy's unpack.
 submodule (cvf_problem) cvf_bisection
 use cvf_dqcp, only: is_quasiconvex_id, is_quasiconcave_id, con_is_dqcp, dqcp2dcp, &
    lower_lazy, tighten_lower, tighten_upper, bisection_data, con_list, dqcp_error
@@ -249,19 +249,16 @@ contains
 
 end procedure solve_qcp
 
-!> infeasible or infeasible_inaccurate; deviation: also user_limit, a feasibility problem
-!> stopped by the iteration limit (just outside the feasible set the iterates of Clarabel
-!> can diverge, where Clarabel.rs ends with an almost-infeasible status; cvxpy counts
-!> user_limit as feasible)
+!> infeasible or infeasible_inaccurate (bisection.py _infeasible)
 recursive logical function is_infeasible(s)
 character(len=*), intent(in) :: s
-is_infeasible = s == infeasible .or. s == infeasible_inaccurate .or. s == user_limit
+is_infeasible = s == infeasible .or. s == infeasible_inaccurate
 end function is_infeasible
 
-!> cvxpy's SOLUTION_PRESENT, without user_limit (see is_infeasible)
+!> cvxpy's SOLUTION_PRESENT: optimal, optimal_inaccurate or user_limit
 recursive logical function solution_present(s)
 character(len=*), intent(in) :: s
-solution_present = s == optimal .or. s == optimal_inaccurate
+solution_present = s == optimal .or. s == optimal_inaccurate .or. s == user_limit
 end function solution_present
 
 end submodule cvf_bisection
